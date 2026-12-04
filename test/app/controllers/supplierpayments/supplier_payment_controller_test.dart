@@ -60,7 +60,7 @@ void main() {
         ),
         isEdit: false,
       ),
-      'Select a purchase invoice.',
+      isNull,
     );
   });
 

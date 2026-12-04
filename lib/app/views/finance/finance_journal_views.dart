@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../custome_widgets/custome_confirmation_dialog.dart';
 import '../../helpers/flutter_toast.dart';
@@ -15,37 +16,107 @@ import '../../theme/app_theme.dart';
 
 const _ink = AppColors.textDefaultLight;
 const _muted = AppColors.textLightGrayLight;
+const _formMuted = Color(0xFF4F5B55);
 const _green = AppColors.primaryLight;
+const _kLine = AppColors.borderLightGrayLight;
+final _journalAmountPattern = RegExp(r'^\d{1,16}(?:\.\d{0,2})?$');
 
 String _displayDate(String value) {
   final date = DateTime.tryParse(value);
   return date == null ? value : DateFormat('dd/MM/yyyy').format(date);
 }
 
-String _formatAmount(double value) => NumberFormat('#,##0.00').format(value);
+String _formatAmount(double value) => NumberFormat.currency(
+      locale: Get.locale?.toString() ?? 'en_IN',
+      name: 'INR',
+      symbol: '₹',
+      decimalDigits: 2,
+    ).format(value);
+
+String _formatCurrencyUnits(BigInt units) => NumberFormat.currency(
+      locale: Get.locale?.toString() ?? 'en_IN',
+      name: 'INR',
+      symbol: '₹',
+      decimalDigits: 2,
+    ).format(double.parse(_formatAmountUnits(units)));
+
+BigInt? _parseJournalAmountUnits(String raw) {
+  final value = raw.trim();
+  if (value.isEmpty) return BigInt.zero;
+  if (!_journalAmountPattern.hasMatch(value)) return null;
+  return parseFinanceAmountUnits(
+    value.endsWith('.') ? value.substring(0, value.length - 1) : value,
+  );
+}
+
+String _journalAmountText(String raw) {
+  final value = raw.trim();
+  if (value.isEmpty) return '0';
+  return value.endsWith('.') ? value.substring(0, value.length - 1) : value;
+}
+
+String _sourceTypeLabel(String sourceType) =>
+    sourceType == 'petty-cash' ? 'Petty Cash' : 'Journal Entry';
+
+double _journalAmount(FinanceJournal journal) {
+  if (journal.amount != 0) return journal.amount;
+  return journal.debit != 0 ? journal.debit : journal.credit;
+}
+
+String _formatAmountUnits(BigInt units) {
+  final whole = units ~/ BigInt.from(10000);
+  final fraction = ((units % BigInt.from(10000)) ~/ BigInt.from(100))
+      .toString()
+      .padLeft(2, '0');
+  return '$whole.$fraction';
+}
+
+String _csvCell(String value) {
+  final safeValue =
+      RegExp(r'^[\t\r\n ]*[=+\-@]').hasMatch(value) ? "'$value" : value;
+  return '"${safeValue.replaceAll('"', '""')}"';
+}
 
 class FinanceJournalListView extends StatefulWidget {
   const FinanceJournalListView({
     super.key,
     required this.sourceType,
+    this.service,
   });
 
   final String sourceType;
+  final FinanceJournalService? service;
 
   @override
   State<FinanceJournalListView> createState() => _FinanceJournalListViewState();
 }
 
 class _FinanceJournalListViewState extends State<FinanceJournalListView> {
-  final FinanceJournalService _service = FinanceJournalService();
+  static const _pageSize = 15;
+  late final FinanceJournalService _service;
+  final _search = TextEditingController();
   List<FinanceJournal> _journals = const [];
+  List<FinanceBranch> _assignedBranches = const [];
   bool _loading = true;
   String _error = '';
+  String _branchLoadError = '';
+  String _query = '';
+  String _statusFilter = 'All';
+  String _branchFilter = '';
+  DateTimeRange? _dateRange;
+  int _currentPage = 1;
 
   @override
   void initState() {
     super.initState();
+    _service = widget.service ?? FinanceJournalService();
     unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -57,8 +128,28 @@ class _FinanceJournalListViewState extends State<FinanceJournalListView> {
       final journals = await _service.fetchJournals(
         sourceType: widget.sourceType,
       );
+      var assignedBranches = const <FinanceBranch>[];
+      var branchLoadError = '';
+      try {
+        assignedBranches = (await _service.fetchBranches()).branches;
+      } on FinanceJournalApiException catch (error) {
+        branchLoadError = error.message;
+      } on FormatException catch (error) {
+        branchLoadError = error.message;
+      } catch (_) {
+        branchLoadError =
+            'Unable to load branch names. Branch filtering is unavailable.';
+      }
       if (!mounted) return;
-      setState(() => _journals = journals);
+      setState(() {
+        _journals = journals;
+        _assignedBranches = assignedBranches;
+        _branchLoadError = branchLoadError;
+        _currentPage = 1;
+        if (!_branches.any((branch) => branch.key == _branchFilter)) {
+          _branchFilter = '';
+        }
+      });
     } on FinanceJournalApiException catch (error) {
       if (!mounted) return;
       setState(() => _error = error.message);
@@ -82,6 +173,176 @@ class _FinanceJournalListViewState extends State<FinanceJournalListView> {
   String get _title =>
       widget.sourceType == 'petty-cash' ? 'Petty Cash' : 'Journal Entries';
 
+  List<FinanceJournal> get _filteredJournals {
+    final query = _query.trim().toLowerCase();
+    return _journals.where((journal) {
+      if (_statusFilter != 'All' && journal.status != _statusFilter) {
+        return false;
+      }
+      if (_branchFilter.isNotEmpty && journal.branchId != _branchFilter) {
+        return false;
+      }
+      if (_dateRange != null) {
+        final date = DateTime.tryParse(journal.date);
+        if (date == null ||
+            date.isBefore(DateTime(
+              _dateRange!.start.year,
+              _dateRange!.start.month,
+              _dateRange!.start.day,
+            )) ||
+            date.isAfter(DateTime(
+              _dateRange!.end.year,
+              _dateRange!.end.month,
+              _dateRange!.end.day,
+              23,
+              59,
+              59,
+              999,
+            ))) {
+          return false;
+        }
+      }
+      if (query.isEmpty) return true;
+      final searchable = <String>[
+        journal.voucherNumber,
+        journal.reference,
+        journal.description,
+        journal.status,
+        _branchNameFor(journal),
+        _displayDate(journal.date),
+        ...journal.lines.expand((line) => [
+              line.accountCode,
+              line.accountName,
+              line.narration,
+            ]),
+      ];
+      return searchable.any((value) => value.toLowerCase().contains(query));
+    }).toList(growable: false);
+  }
+
+  List<FinanceJournal> get _visibleJournals {
+    final entries = _filteredJournals;
+    final start = (_currentPage - 1) * _pageSize;
+    if (start >= entries.length) return const [];
+    return entries.skip(start).take(_pageSize).toList(growable: false);
+  }
+
+  int get _pageCount => (_filteredJournals.length / _pageSize).ceil();
+
+  List<MapEntry<String, String>> get _branches {
+    final branches = <String, String>{};
+    for (final branch in _assignedBranches) {
+      if (branch.id.isNotEmpty && branch.name.isNotEmpty) {
+        branches[branch.id] = branch.name;
+      }
+    }
+    for (final journal in _journals) {
+      if (journal.branchId.isNotEmpty && journal.branchName.isNotEmpty) {
+        branches.putIfAbsent(journal.branchId, () => journal.branchName);
+      }
+    }
+    return branches.entries.toList()
+      ..sort((left, right) => left.value.compareTo(right.value));
+  }
+
+  String _branchNameFor(FinanceJournal journal) {
+    for (final branch in _assignedBranches) {
+      if (branch.id == journal.branchId) return branch.name;
+    }
+    return journal.branchName;
+  }
+
+  List<String> get _statuses => [
+        'All',
+        ..._journals
+            .map((journal) => journal.status)
+            .where((status) => status.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort(),
+      ];
+
+  Future<void> _pickDateRange() async {
+    final range = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2000),
+      lastDate: DateTime.now().add(const Duration(days: 3650)),
+      initialDateRange: _dateRange,
+    );
+    if (!mounted || range == null) return;
+    setState(() {
+      _dateRange = range;
+      _currentPage = 1;
+    });
+  }
+
+  void _clearFilters() {
+    _search.clear();
+    setState(() {
+      _query = '';
+      _statusFilter = 'All';
+      _branchFilter = '';
+      _dateRange = null;
+      _currentPage = 1;
+    });
+  }
+
+  Future<void> _shareCsv() async {
+    final journals = _filteredJournals;
+    if (journals.isEmpty) {
+      await errorToast('There are no finance entries to share.');
+      return;
+    }
+    final rows = <List<String>>[
+      [
+        'Date',
+        'Voucher',
+        'Branch',
+        'Reference',
+        'Description',
+        'Status',
+        'Debit',
+        'Credit',
+        'Amount',
+      ],
+      for (final journal in journals)
+        [
+          _displayDate(journal.date),
+          journal.voucherNumber,
+          _branchNameFor(journal),
+          journal.reference,
+          journal.description,
+          journal.status,
+          journal.debit.toStringAsFixed(4),
+          journal.credit.toStringAsFixed(4),
+          _journalAmount(journal).toStringAsFixed(4),
+        ],
+    ];
+    final csv =
+        '\uFEFF${rows.map((row) => row.map(_csvCell).join(',')).join('\n')}';
+    try {
+      await SharePlus.instance.share(
+        ShareParams(text: csv, subject: '$_title CSV'),
+      );
+    } on Exception {
+      await errorToast('Unable to share finance entries.');
+    }
+  }
+
+  Future<void> _createEntry() async {
+    if (!_canCreate) {
+      await errorToast(
+        'Your account does not have permission to create finance entries.',
+      );
+      return;
+    }
+    final changed = await Get.toNamed<dynamic>(
+      Routes.financeJournalForm,
+      arguments: {'sourceType': widget.sourceType},
+    );
+    if (changed == true) await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -94,7 +355,7 @@ class _FinanceJournalListViewState extends State<FinanceJournalListView> {
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
                 child: Row(
                   children: [
                     IconButton(
@@ -105,6 +366,8 @@ class _FinanceJournalListViewState extends State<FinanceJournalListView> {
                     Expanded(
                       child: Text(
                         _title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.w800,
@@ -112,22 +375,22 @@ class _FinanceJournalListViewState extends State<FinanceJournalListView> {
                         ),
                       ),
                     ),
-                    if (_canCreate)
-                      IconButton(
-                        tooltip: 'New entry',
-                        onPressed: () async {
-                          final changed = await Get.toNamed<dynamic>(
-                            Routes.financeJournalForm,
-                            arguments: {'sourceType': widget.sourceType},
-                          );
-                          if (changed == true) await _load();
-                        },
-                        icon:
-                            const Icon(Icons.add_circle_outline, color: _green),
-                      ),
+                    IconButton(
+                      tooltip: 'Share filtered entries as CSV',
+                      onPressed: _shareCsv,
+                      icon: const Icon(Icons.ios_share, color: _green),
+                    ),
+                    IconButton(
+                      tooltip: widget.sourceType == 'petty-cash'
+                          ? 'New Petty Cash'
+                          : 'New Journal Entry',
+                      onPressed: _createEntry,
+                      icon: const Icon(Icons.add_circle_outline, color: _green),
+                    ),
                   ],
                 ),
               ),
+              _filters(),
               Expanded(
                 child: RefreshIndicator(
                   color: _green,
@@ -138,19 +401,23 @@ class _FinanceJournalListViewState extends State<FinanceJournalListView> {
                         )
                       : _error.isNotEmpty
                           ? _errorState()
-                          : _journals.isEmpty
-                              ? _emptyState()
+                          : _filteredJournals.isEmpty
+                              ? _emptyState(
+                                  hasFilters: _journals.isNotEmpty,
+                                )
                               : ListView.separated(
                                   padding:
                                       const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                                  itemCount: _journals.length,
+                                  itemCount: _visibleJournals.length,
                                   separatorBuilder: (_, __) =>
                                       const SizedBox(height: 10),
                                   itemBuilder: (_, index) =>
-                                      _journalCard(_journals[index]),
+                                      _journalCard(_visibleJournals[index]),
                                 ),
                 ),
               ),
+              if (!_loading && _error.isEmpty && _filteredJournals.isNotEmpty)
+                _pagination(),
             ],
           ),
         ),
@@ -158,18 +425,243 @@ class _FinanceJournalListViewState extends State<FinanceJournalListView> {
     );
   }
 
-  Widget _emptyState() => ListView(
+  Widget _filters() => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: Column(
+          children: [
+            TextField(
+              controller: _search,
+              onChanged: (value) => setState(() {
+                _query = value;
+                _currentPage = 1;
+              }),
+              decoration: InputDecoration(
+                hintText: 'Search voucher, branch, or description',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear search',
+                        onPressed: () => setState(() {
+                          _search.clear();
+                          _query = '';
+                          _currentPage = 1;
+                        }),
+                        icon: const Icon(Icons.close),
+                      ),
+                isDense: true,
+                filled: true,
+                fillColor: Colors.white,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: _kLine),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: _kLine),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (_branchLoadError.isNotEmpty && _branches.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Branch names are unavailable: $_branchLoadError',
+                    style: const TextStyle(
+                      color: AppColors.errorLight,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _statusFilter,
+                    isExpanded: true,
+                    decoration: _filterDecoration(Icons.filter_alt_outlined),
+                    items: _statuses
+                        .map((status) => DropdownMenuItem<String>(
+                              value: status,
+                              child: Text(
+                                status == 'All' ? 'All statuses' : status,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ))
+                        .toList(),
+                    onChanged: (value) => setState(() {
+                      _statusFilter = value ?? 'All';
+                      _currentPage = 1;
+                    }),
+                  ),
+                ),
+                if (_branches.isNotEmpty) const SizedBox(width: 8),
+                if (_branches.isNotEmpty)
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _branches.any(
+                        (branch) => branch.key == _branchFilter,
+                      )
+                          ? _branchFilter
+                          : '',
+                      isExpanded: true,
+                      decoration:
+                          _filterDecoration(Icons.account_tree_outlined),
+                      items: [
+                        const DropdownMenuItem(
+                          value: '',
+                          child: Text(
+                            'All branches',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        ..._branches.map((branch) => DropdownMenuItem(
+                              value: branch.key,
+                              child: Text(
+                                branch.value,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            )),
+                      ],
+                      onChanged: (value) => setState(() {
+                        _branchFilter = value ?? '';
+                        _currentPage = 1;
+                      }),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
+                      foregroundColor: _ink,
+                      backgroundColor: Colors.white,
+                      side: const BorderSide(color: _kLine),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: _pickDateRange,
+                    icon: const Icon(Icons.date_range, size: 18),
+                    label: Text(
+                      _dateRange == null
+                          ? 'All dates'
+                          : '${_displayDate(DateFormat('yyyy-MM-dd').format(_dateRange!.start))} – '
+                              '${_displayDate(DateFormat('yyyy-MM-dd').format(_dateRange!.end))}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                if (_hasActiveFilters)
+                  IconButton(
+                    tooltip: 'Clear filters',
+                    onPressed: _clearFilters,
+                    icon: const Icon(Icons.filter_alt_off_outlined),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      );
+
+  InputDecoration _filterDecoration(IconData icon) => InputDecoration(
+        prefixIcon: Icon(icon, size: 18),
+        isDense: true,
+        filled: true,
+        fillColor: Colors.white,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: _kLine),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: _kLine),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: _green),
+        ),
+      );
+
+  bool get _hasActiveFilters =>
+      _query.isNotEmpty ||
+      _statusFilter != 'All' ||
+      _branchFilter.isNotEmpty ||
+      _dateRange != null;
+
+  Widget _pagination() {
+    final pageCount = _pageCount;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'Previous page',
+            onPressed: _currentPage <= 1
+                ? null
+                : () => setState(() => _currentPage -= 1),
+            icon: const Icon(Icons.chevron_left),
+            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+            padding: EdgeInsets.zero,
+          ),
+          Expanded(
+            child: Text(
+              'Page $_currentPage of $pageCount · ${_filteredJournals.length} entries',
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: _muted, fontSize: 12),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Next page',
+            onPressed: _currentPage >= pageCount
+                ? null
+                : () => setState(() => _currentPage += 1),
+            icon: const Icon(Icons.chevron_right),
+            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+            padding: EdgeInsets.zero,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _emptyState({required bool hasFilters}) => ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(32),
-        children: const <Widget>[
-          SizedBox(height: 100),
-          Icon(Icons.receipt_long_outlined, size: 44, color: _muted),
-          SizedBox(height: 12),
+        children: <Widget>[
+          const SizedBox(height: 100),
+          const Icon(Icons.receipt_long_outlined, size: 44, color: _muted),
+          const SizedBox(height: 12),
           Text(
-            'No finance entries found.',
+            hasFilters
+                ? 'No entries match these filters.'
+                : 'No finance entries found.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: _muted),
+            style: const TextStyle(color: _muted),
           ),
+          if (hasFilters)
+            TextButton(
+              onPressed: _clearFilters,
+              child: const Text('Clear filters'),
+            ),
         ],
       );
 
@@ -189,13 +681,16 @@ class _FinanceJournalListViewState extends State<FinanceJournalListView> {
         margin: EdgeInsets.zero,
         child: InkWell(
           borderRadius: BorderRadius.circular(AppRadii.lg),
-          onTap: () => Get.toNamed<dynamic>(
-            Routes.financeJournalDetail,
-            arguments: {
-              'sourceType': widget.sourceType,
-              'journalId': journal.id,
-            },
-          ),
+          onTap: () async {
+            final changed = await Get.toNamed<dynamic>(
+              Routes.financeJournalDetail,
+              arguments: {
+                'sourceType': widget.sourceType,
+                'journalId': journal.id,
+              },
+            );
+            if (changed == true) await _load();
+          },
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -222,6 +717,21 @@ class _FinanceJournalListViewState extends State<FinanceJournalListView> {
                   _displayDate(journal.date),
                   style: const TextStyle(color: _muted),
                 ),
+                Text(
+                  _sourceTypeLabel(
+                    journal.sourceType.isEmpty
+                        ? widget.sourceType
+                        : journal.sourceType,
+                  ),
+                  style: const TextStyle(color: _muted, fontSize: 12),
+                ),
+                if (journal.reference.isNotEmpty)
+                  Text(
+                    'Reference: ${journal.reference}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: _muted),
+                  ),
                 if (journal.description.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text(journal.description,
@@ -229,7 +739,7 @@ class _FinanceJournalListViewState extends State<FinanceJournalListView> {
                 ],
                 const SizedBox(height: 8),
                 Text(
-                  '₹${_formatAmount(journal.amount)}',
+                  '₹${_formatAmount(_journalAmount(journal))}',
                   style: const TextStyle(
                     color: _ink,
                     fontWeight: FontWeight.w800,
@@ -245,17 +755,21 @@ class _FinanceJournalListViewState extends State<FinanceJournalListView> {
   Widget _status(String status) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: status == 'Posted'
-              ? const Color(0xFFE7F3E4)
-              : const Color(0xFFFBEBDD),
+          color: switch (status) {
+            'Posted' => const Color(0xFFE7F3E4),
+            'Reversed' => const Color(0xFFEAF0F8),
+            _ => const Color(0xFFFBEBDD),
+          },
           borderRadius: BorderRadius.circular(AppRadii.pill),
         ),
         child: Text(
           status.isEmpty ? 'Draft' : status,
           style: TextStyle(
-            color: status == 'Posted'
-                ? AppColors.successLight
-                : AppColors.warningLight,
+            color: switch (status) {
+              'Posted' => AppColors.successLight,
+              'Reversed' => AppColors.textLightGrayLight,
+              _ => AppColors.warningLight,
+            },
             fontSize: 12,
             fontWeight: FontWeight.w700,
           ),
@@ -268,17 +782,19 @@ class FinanceJournalFormView extends StatefulWidget {
     super.key,
     required this.sourceType,
     this.journalId,
+    this.service,
   });
 
   final String sourceType;
   final String? journalId;
+  final FinanceJournalService? service;
 
   @override
   State<FinanceJournalFormView> createState() => _FinanceJournalFormViewState();
 }
 
 class _FinanceJournalFormViewState extends State<FinanceJournalFormView> {
-  final _service = FinanceJournalService();
+  late final FinanceJournalService _service;
   final _formKey = GlobalKey<FormState>();
   final _date = TextEditingController();
   final _reference = TextEditingController();
@@ -287,16 +803,30 @@ class _FinanceJournalFormViewState extends State<FinanceJournalFormView> {
   final List<_JournalLineEditor> _lines = [];
   List<FinanceAccount> _accounts = const [];
   List<FinanceBranch> _branches = const [];
+  String _organizationName = '';
   String _branchId = '';
+  late String _journalType;
   bool _loading = true;
   String _error = '';
   bool _saving = false;
 
   bool get _isEdit => widget.journalId != null && widget.journalId!.isNotEmpty;
+  bool get _isPettyCash => widget.sourceType == 'petty-cash';
+  String get _entryLabel => _isPettyCash ? 'Petty cash entry' : 'Journal entry';
+
+  List<FinanceAccount> get _lineAccounts => _accounts
+      .where(
+        (account) =>
+            account.isActive &&
+            account.subType.trim().toLowerCase() == 'account',
+      )
+      .toList(growable: false);
 
   @override
   void initState() {
     super.initState();
+    _service = widget.service ?? FinanceJournalService();
+    _journalType = widget.sourceType;
     unawaited(_initialize());
   }
 
@@ -319,17 +849,33 @@ class _FinanceJournalFormViewState extends State<FinanceJournalFormView> {
         _service.fetchBranches(),
         if (_isEdit) _service.fetchJournal(widget.journalId!)
       ]);
-      _accounts = results[0] as List<FinanceAccount>;
-      final branchResult = results[1] as ({
+      var index = 0;
+      _accounts = results[index++] as List<FinanceAccount>;
+      final branchResult = results[index++] as ({
         List<FinanceBranch> branches,
-        String defaultBranchId
+        String defaultBranchId,
+        String organizationName,
       });
       _branches = branchResult.branches;
       _branchId = branchResult.defaultBranchId;
+      _organizationName = branchResult.organizationName;
       _date.text = DateFormat('dd/MM/yyyy').format(DateTime.now());
 
       if (_isEdit) {
-        final journal = results[2] as FinanceJournal;
+        final journal = results[index] as FinanceJournal;
+        if (journal.status != 'Draft') {
+          throw const FinanceJournalApiException(
+            'Only draft journal entries can be edited.',
+          );
+        }
+        if (journal.sourceType.isNotEmpty &&
+            journal.sourceType != widget.sourceType) {
+          throw const FinanceJournalApiException(
+            'This entry does not match the selected finance module.',
+          );
+        }
+        _journalType =
+            journal.sourceType.isEmpty ? widget.sourceType : journal.sourceType;
         _voucher.text = journal.voucherNumber;
         _reference.text = journal.reference;
         _description.text = journal.description;
@@ -339,15 +885,25 @@ class _FinanceJournalFormViewState extends State<FinanceJournalFormView> {
         if (journal.branchId.isNotEmpty) _branchId = journal.branchId;
         for (final line in journal.lines) {
           _lines.add(_JournalLineEditor(
-            accounts: _accounts,
+            accounts: _lineAccounts,
             initialAccountId: line.accountId,
             debit: line.debit,
             credit: line.credit,
+            costCenter: line.costCenter,
             narration: line.narration,
+            taxCategoryId: line.taxCategoryId,
+            taxableAmount: line.taxableAmount,
+            taxAmount: line.taxAmount,
           ));
         }
       }
-      if (_lines.isEmpty) _lines.add(_JournalLineEditor(accounts: _accounts));
+      if (_lines.isEmpty) {
+        _lines.add(
+          _JournalLineEditor(
+            accounts: _lineAccounts,
+          ),
+        );
+      }
       if (_branchId.isEmpty && _branches.isNotEmpty) {
         _branchId = _branches.first.id;
       }
@@ -362,6 +918,7 @@ class _FinanceJournalFormViewState extends State<FinanceJournalFormView> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     if (!_formKey.currentState!.validate()) return;
     if (_branchId.isEmpty) {
       await errorToast('Select a branch.');
@@ -372,35 +929,82 @@ class _FinanceJournalFormViewState extends State<FinanceJournalFormView> {
     final lines = <Map<String, dynamic>>[];
     for (final line in _lines) {
       final accountId = line.accountId;
-      final debit = line.debit.text.trim();
-      final credit = line.credit.text.trim();
-      if (accountId == null || accountId.isEmpty) {
-        await errorToast('Select an account for every line.');
+      final debit = _journalAmountText(line.debit.text);
+      final credit = _journalAmountText(line.credit.text);
+      final debitUnits = _parseJournalAmountUnits(debit);
+      final creditUnits = _parseJournalAmountUnits(credit);
+      if (debitUnits == null || creditUnits == null) {
+        await errorToast('Enter valid amounts with up to 2 decimal places.');
         return;
       }
-      final debitUnits = parseFinanceAmountUnits(debit);
-      final creditUnits = parseFinanceAmountUnits(credit);
-      if (debitUnits == null || creditUnits == null) {
-        await errorToast('Enter valid amounts with up to 4 decimal places.');
+      if (_isPettyCash &&
+          debitUnits == BigInt.zero &&
+          creditUnits == BigInt.zero) {
+        continue;
+      }
+      if (accountId == null || accountId.isEmpty) {
+        await errorToast('Select an account for every line with an amount.');
+        return;
+      }
+      final taxableAmount = line.taxableAmount.text.trim();
+      final taxAmount = line.taxAmount.text.trim();
+      final taxableUnits = parseFinanceAmountUnits(taxableAmount);
+      final taxUnits = parseFinanceAmountUnits(taxAmount);
+      if (taxableUnits == null || taxUnits == null) {
+        await errorToast(
+          'Enter valid tax amounts with up to 4 decimal places.',
+        );
         return;
       }
       if (debitUnits == BigInt.zero && creditUnits == BigInt.zero) {
         await errorToast('Every line needs a debit or credit amount.');
         return;
       }
-      if (debitUnits > BigInt.zero && creditUnits > BigInt.zero) {
+      if (!_isPettyCash &&
+          debitUnits > BigInt.zero &&
+          creditUnits > BigInt.zero) {
         await errorToast('A line cannot contain both debit and credit.');
         return;
       }
       totalDebit += debitUnits;
       totalCredit += creditUnits;
-      lines.add({
+      final journalLine = <String, dynamic>{
         'accountId': accountId,
         'branchId': _branchId,
-        'debit': debit.isEmpty ? '0' : debit,
-        'credit': credit.isEmpty ? '0' : credit,
+        if (line.costCenter.text.trim().isNotEmpty)
+          'costCenter': line.costCenter.text.trim(),
         'narration': line.narration.text.trim(),
-      });
+        if (line.taxCategoryId.isNotEmpty) 'taxCategoryId': line.taxCategoryId,
+        if (taxableAmount.isNotEmpty && taxableUnits != BigInt.zero)
+          'taxableAmount': taxableAmount,
+        if (taxAmount.isNotEmpty && taxUnits != BigInt.zero)
+          'taxAmount': taxAmount,
+      };
+      if (_isPettyCash &&
+          debitUnits > BigInt.zero &&
+          creditUnits > BigInt.zero) {
+        lines
+          ..add({
+            ...journalLine,
+            'debit': debit,
+            'credit': '0',
+          })
+          ..add({
+            ...journalLine,
+            'debit': '0',
+            'credit': credit,
+          });
+      } else {
+        lines.add({
+          ...journalLine,
+          'debit': debit,
+          'credit': credit,
+        });
+      }
+    }
+    if (lines.isEmpty) {
+      await errorToast('Add at least one line with a debit or credit amount.');
+      return;
     }
     if (lines.length < 2) {
       await errorToast('A journal entry needs at least two lines.');
@@ -415,23 +1019,26 @@ class _FinanceJournalFormViewState extends State<FinanceJournalFormView> {
     );
     final payload = <String, dynamic>{
       'date': date,
-      'sourceType': widget.sourceType,
+      'journalType': _journalType,
       'branchId': _branchId,
       'reference': _reference.text.trim(),
       'description': _description.text.trim(),
-      'voucherNumber': _voucher.text.trim(),
       'lines': lines,
     };
     setState(() => _saving = true);
     try {
+      var successMessage = '$_entryLabel saved.';
       if (_isEdit) {
         await _service.updateJournal(widget.journalId!, payload);
       } else {
-        await _service.createJournal(payload);
+        final created = await _service.createJournal(
+          payload,
+          journalType: _journalType,
+        );
+        successMessage = '$_entryLabel saved as ${created.voucherNumber}.';
       }
-      await successToast(
-        _isEdit ? 'Journal entry updated.' : 'Journal entry saved.',
-      );
+      if (_isEdit) successMessage = '$_entryLabel updated.';
+      await successToast(successMessage);
       if (mounted) Get.back(result: true);
     } on FinanceJournalApiException catch (error) {
       await errorToast(error.message);
@@ -444,57 +1051,79 @@ class _FinanceJournalFormViewState extends State<FinanceJournalFormView> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.scaffoldBackground,
-      appBar: AppBar(
-        title: Text(_isEdit ? 'Edit Finance Entry' : 'New Finance Entry'),
-        actions: [
-          TextButton(
-            onPressed: () => Get.back<void>(),
-            child: const Text('Close'),
-          ),
-        ],
+    final theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(
+        textTheme: theme.textTheme.apply(bodyColor: _ink, displayColor: _ink),
+        inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+          labelStyle: const TextStyle(color: _ink),
+          floatingLabelStyle: const TextStyle(color: _ink),
+          hintStyle: const TextStyle(color: _ink),
+          helperStyle: const TextStyle(color: _ink),
+        ),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: _green))
-          : _error.isNotEmpty
-              ? _loadError()
-              : Form(
-                  key: _formKey,
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.all(16),
-                          child: Center(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 820),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  _fieldCard(),
-                                  const SizedBox(height: 12),
-                                  ..._lineCards(),
-                                  const SizedBox(height: 8),
-                                  OutlinedButton.icon(
-                                    onPressed: () => setState(() {
-                                      _lines.add(
-                                        _JournalLineEditor(accounts: _accounts),
-                                      );
-                                    }),
-                                    icon: const Icon(Icons.add),
-                                    label: const Text('Add line'),
-                                  ),
-                                ],
+      child: Scaffold(
+        backgroundColor: AppColors.scaffoldBackground,
+        appBar: AppBar(
+          title: Text(
+            _isPettyCash
+                ? (_isEdit ? 'Edit Petty Cash' : 'New Petty Cash')
+                : (_isEdit ? 'Edit Journal Entry' : 'New Journal Entry'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Get.back<void>(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator(color: _green))
+            : _error.isNotEmpty
+                ? _loadError()
+                : Form(
+                    key: _formKey,
+                    child: Column(
+                      children: [
+                        Expanded(
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.all(16),
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints:
+                                    const BoxConstraints(maxWidth: 820),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    _fieldCard(),
+                                    const SizedBox(height: 12),
+                                    ..._lineCards(),
+                                    const SizedBox(height: 8),
+                                    _totalsCard(),
+                                    const SizedBox(height: 8),
+                                    OutlinedButton.icon(
+                                      onPressed: () => setState(
+                                        () => _lines.add(
+                                          _JournalLineEditor(
+                                            accounts: _lineAccounts,
+                                          ),
+                                        ),
+                                      ),
+                                      icon: const Icon(Icons.add),
+                                      label: const Text('Add line'),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      _bottomSave(),
-                    ],
+                        _bottomSave(),
+                      ],
+                    ),
                   ),
-                ),
+      ),
     );
   }
 
@@ -522,44 +1151,113 @@ class _FinanceJournalFormViewState extends State<FinanceJournalFormView> {
           padding: const EdgeInsets.all(16),
           child: Column(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _branchId.isEmpty ? null : _branchId,
-                      decoration: const InputDecoration(labelText: 'Branch'),
-                      items: _branches
-                          .map(
-                            (branch) => DropdownMenuItem(
-                              value: branch.id,
-                              child: Text(branch.name),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (value) =>
-                          setState(() => _branchId = value ?? ''),
-                      validator: (value) =>
-                          value == null || value.isEmpty ? 'Required' : null,
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final branchField = FormField<String>(
+                    initialValue: _branchId.isEmpty ? null : _branchId,
+                    validator: (value) =>
+                        value == null || value.isEmpty ? 'Required' : null,
+                    builder: (field) {
+                      FinanceBranch? selectedBranch;
+                      for (final branch in _branches) {
+                        if (branch.id == field.value) {
+                          selectedBranch = branch;
+                          break;
+                        }
+                      }
+                      return InkWell(
+                        onTap: _branches.isEmpty
+                            ? null
+                            : () async {
+                                final branchId =
+                                    await showModalBottomSheet<String>(
+                                  context: context,
+                                  isScrollControlled: true,
+                                  builder: (context) => _FinanceBranchPicker(
+                                    branches: _branches,
+                                  ),
+                                );
+                                if (branchId != null && mounted) {
+                                  setState(() => _branchId = branchId);
+                                  field.didChange(branchId);
+                                }
+                              },
+                        child: InputDecorator(
+                          decoration: InputDecoration(
+                            labelText: 'Branch',
+                            errorText: field.errorText,
+                            suffixIcon: const Icon(Icons.arrow_drop_down),
+                          ),
+                          child: Text(
+                            selectedBranch?.name ?? 'Select branch',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                  final dateField = TextFormField(
+                    controller: _date,
+                    readOnly: true,
+                    decoration: InputDecoration(
+                      labelText: _isPettyCash ? 'Date' : 'Entry date',
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _date,
-                      readOnly: true,
-                      decoration:
-                          const InputDecoration(labelText: 'Entry date'),
-                      onTap: _pickDate,
-                    ),
+                    onTap: _pickDate,
+                  );
+                  if (constraints.maxWidth < 480) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        branchField,
+                        const SizedBox(height: 12),
+                        dateField,
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: branchField),
+                      const SizedBox(width: 12),
+                      Expanded(child: dateField),
+                    ],
+                  );
+                },
+              ),
+              if (_isPettyCash) ...[
+                if (_organizationName.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  InputDecorator(
+                    decoration:
+                        const InputDecoration(labelText: 'Business unit'),
+                    child: Text(_organizationName),
                   ),
                 ],
-              ),
+                const SizedBox(height: 12),
+                const InputDecorator(
+                  decoration: InputDecoration(labelText: 'Status'),
+                  child: Text('Draft'),
+                ),
+              ],
               const SizedBox(height: 12),
-              TextFormField(
-                controller: _voucher,
-                decoration: const InputDecoration(labelText: 'Voucher number'),
-              ),
-              const SizedBox(height: 12),
+              if (!_isPettyCash) ...[
+                InputDecorator(
+                  decoration: InputDecoration(
+                    labelText: 'Voucher number',
+                    helperText:
+                        _isEdit ? null : 'Generated by the server when saved',
+                    border: const OutlineInputBorder(),
+                  ),
+                  child: Text(
+                    _voucher.text.isEmpty ? 'Assigned on save' : _voucher.text,
+                    style: TextStyle(
+                      color: _voucher.text.isEmpty ? _formMuted : _ink,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               TextFormField(
                 controller: _reference,
                 decoration: const InputDecoration(labelText: 'Reference'),
@@ -597,7 +1295,10 @@ class _FinanceJournalFormViewState extends State<FinanceJournalFormView> {
           _JournalLineCard(
             index: i,
             editor: _lines[i],
-            onRemove: _lines.length > 2
+            pettyCash: _isPettyCash,
+            onSelectAccount: () => _pickAccount(_lines[i]),
+            onAmountsChanged: () => setState(() {}),
+            onRemove: _lines.length > (_isPettyCash ? 1 : 2)
                 ? () => setState(() {
                       _lines[i].dispose();
                       _lines.removeAt(i);
@@ -606,6 +1307,86 @@ class _FinanceJournalFormViewState extends State<FinanceJournalFormView> {
           ),
         ],
       ];
+
+  Future<String?> _pickAccount(_JournalLineEditor editor) async {
+    final accountId = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => _FinanceAccountPicker(accounts: editor.accounts),
+    );
+    if (accountId != null && mounted) {
+      setState(() => editor.accountId = accountId);
+    }
+    return accountId;
+  }
+
+  BigInt _sumAmounts(Iterable<TextEditingController> fields) =>
+      fields.fold<BigInt>(
+        BigInt.zero,
+        (total, field) =>
+            total + (_parseJournalAmountUnits(field.text) ?? BigInt.zero),
+      );
+
+  BigInt get _totalDebitUnits => _sumAmounts(_lines.map((line) => line.debit));
+
+  BigInt get _totalCreditUnits =>
+      _sumAmounts(_lines.map((line) => line.credit));
+
+  Widget _totalsCard() {
+    final debit = _totalDebitUnits;
+    final credit = _totalCreditUnits;
+    final difference = debit >= credit ? debit - credit : credit - debit;
+    final balanced = debit > BigInt.zero && debit == credit;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          children: [
+            _totalRow('Debit total', debit),
+            const SizedBox(height: 8),
+            _totalRow('Credit total', credit),
+            const Divider(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    balanced ? 'Balanced' : 'Difference',
+                    style: TextStyle(
+                      color: balanced ? _green : AppColors.errorLight,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Text(
+                  _formatCurrencyUnits(difference),
+                  style: TextStyle(
+                    color: balanced ? _green : AppColors.errorLight,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _totalRow(String label, BigInt amount) => Row(
+        children: [
+          Expanded(
+            child: Text(label, style: const TextStyle(color: _formMuted)),
+          ),
+          Text(
+            _formatCurrencyUnits(amount),
+            style: const TextStyle(
+              color: _ink,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      );
 
   Widget _bottomSave() => SafeArea(
         top: false,
@@ -622,7 +1403,13 @@ class _FinanceJournalFormViewState extends State<FinanceJournalFormView> {
                       height: 20,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : Text(_isEdit ? 'Save Changes' : 'Save Entry'),
+                  : Text(
+                      _isEdit
+                          ? 'Save Changes'
+                          : _isPettyCash
+                              ? 'Save Petty Cash'
+                              : 'Save Entry',
+                    ),
             ),
           ),
         ),
@@ -635,10 +1422,17 @@ class _JournalLineEditor {
     this.initialAccountId,
     String debit = '',
     String credit = '',
+    String costCenter = '',
     String narration = '',
+    this.taxCategoryId = '',
+    String taxableAmount = '0',
+    String taxAmount = '0',
   })  : debit = TextEditingController(text: debit),
         credit = TextEditingController(text: credit),
+        costCenter = TextEditingController(text: costCenter),
         narration = TextEditingController(text: narration),
+        taxableAmount = TextEditingController(text: taxableAmount),
+        taxAmount = TextEditingController(text: taxAmount),
         accountId = initialAccountId;
 
   final List<FinanceAccount> accounts;
@@ -646,12 +1440,164 @@ class _JournalLineEditor {
   String? accountId;
   final TextEditingController debit;
   final TextEditingController credit;
+  final TextEditingController costCenter;
   final TextEditingController narration;
+  final TextEditingController taxableAmount;
+  final TextEditingController taxAmount;
+  String taxCategoryId;
 
   void dispose() {
     debit.dispose();
     credit.dispose();
+    costCenter.dispose();
     narration.dispose();
+    taxableAmount.dispose();
+    taxAmount.dispose();
+  }
+}
+
+class _FinanceBranchPicker extends StatefulWidget {
+  const _FinanceBranchPicker({required this.branches});
+
+  final List<FinanceBranch> branches;
+
+  @override
+  State<_FinanceBranchPicker> createState() => _FinanceBranchPickerState();
+}
+
+class _FinanceBranchPickerState extends State<_FinanceBranchPicker> {
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _search.text.trim().toLowerCase();
+    final branches = widget.branches.where((branch) {
+      return branch.name.toLowerCase().contains(query) ||
+          branch.code.toLowerCase().contains(query);
+    }).toList(growable: false);
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.75,
+      child: SafeArea(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            MediaQuery.viewInsetsOf(context).bottom + 16,
+          ),
+          child: Column(
+            children: [
+              TextField(
+                controller: _search,
+                autofocus: true,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Search branches',
+                  prefixIcon: Icon(Icons.search),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: branches.isEmpty
+                    ? const Center(child: Text('No matching branches.'))
+                    : ListView.builder(
+                        itemCount: branches.length,
+                        itemBuilder: (context, index) {
+                          final branch = branches[index];
+                          return ListTile(
+                            title: Text(
+                              branch.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle:
+                                branch.code.isEmpty ? null : Text(branch.code),
+                            onTap: () => Navigator.of(context).pop(branch.id),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FinanceAccountPicker extends StatefulWidget {
+  const _FinanceAccountPicker({required this.accounts});
+
+  final List<FinanceAccount> accounts;
+
+  @override
+  State<_FinanceAccountPicker> createState() => _FinanceAccountPickerState();
+}
+
+class _FinanceAccountPickerState extends State<_FinanceAccountPicker> {
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _search.text.trim().toLowerCase();
+    final accounts = widget.accounts.where((account) {
+      return account.label.toLowerCase().contains(query) ||
+          account.accountType.toLowerCase().contains(query);
+    }).toList(growable: false);
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.75,
+      child: SafeArea(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            MediaQuery.viewInsetsOf(context).bottom + 16,
+          ),
+          child: Column(
+            children: [
+              TextField(
+                controller: _search,
+                autofocus: true,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Search accounts',
+                  prefixIcon: Icon(Icons.search),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: accounts.isEmpty
+                    ? const Center(child: Text('No matching accounts.'))
+                    : ListView.builder(
+                        itemCount: accounts.length,
+                        itemBuilder: (context, index) {
+                          final account = accounts[index];
+                          return ListTile(
+                            title: Text(account.label),
+                            subtitle: Text(account.accountType),
+                            onTap: () => Navigator.of(context).pop(account.id),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -659,11 +1605,17 @@ class _JournalLineCard extends StatelessWidget {
   const _JournalLineCard({
     required this.index,
     required this.editor,
+    required this.pettyCash,
+    required this.onSelectAccount,
+    required this.onAmountsChanged,
     this.onRemove,
   });
 
   final int index;
   final _JournalLineEditor editor;
+  final bool pettyCash;
+  final Future<String?> Function() onSelectAccount;
+  final VoidCallback onAmountsChanged;
   final VoidCallback? onRemove;
 
   @override
@@ -695,66 +1647,108 @@ class _JournalLineCard extends StatelessWidget {
                   ),
               ],
             ),
-            DropdownButtonFormField<String>(
+            FormField<String>(
               initialValue: editor.accountId,
-              decoration: const InputDecoration(labelText: 'Account'),
-              items: editor.accounts
-                  .where((account) => account.isActive)
-                  .map(
-                    (account) => DropdownMenuItem<String>(
-                      value: account.id,
-                      child: Text(account.label),
+              validator: (value) {
+                final hasAmount =
+                    (_parseJournalAmountUnits(editor.debit.text) ??
+                                BigInt.zero) >
+                            BigInt.zero ||
+                        (_parseJournalAmountUnits(editor.credit.text) ??
+                                BigInt.zero) >
+                            BigInt.zero;
+                if (pettyCash && !hasAmount) return null;
+                return value == null || value.isEmpty
+                    ? 'Select an account'
+                    : null;
+              },
+              builder: (field) {
+                FinanceAccount? selectedAccount;
+                for (final account in editor.accounts) {
+                  if (account.id == field.value) {
+                    selectedAccount = account;
+                    break;
+                  }
+                }
+                return InkWell(
+                  onTap: () async {
+                    final accountId = await onSelectAccount();
+                    if (accountId != null) field.didChange(accountId);
+                  },
+                  child: InputDecorator(
+                    decoration: InputDecoration(
+                      labelText: 'Account',
+                      errorText: field.errorText,
+                      suffixIcon: const Icon(Icons.search),
                     ),
-                  )
-                  .toList(),
-              onChanged: (value) => editor.accountId = value,
-              validator: (value) =>
-                  value == null || value.isEmpty ? 'Select an account' : null,
+                    child: Text(
+                      selectedAccount?.label ?? 'Search accounts',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: selectedAccount == null ? _formMuted : _ink,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: editor.costCenter,
+              decoration: const InputDecoration(
+                labelText: 'Cost center (optional)',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: editor.narration,
+              decoration: const InputDecoration(labelText: 'Narration'),
             ),
             const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
-                  child: TextFormField(
-                    controller: editor.debit,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(
-                        RegExp(r'[0-9.]'),
-                      ),
-                    ],
-                    decoration:
-                        const InputDecoration(labelText: 'Debit amount'),
+                  child: _amountField(
+                    editor.debit,
+                    'Debit amount',
+                    onAmountsChanged,
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: TextFormField(
-                    controller: editor.credit,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(
-                        RegExp(r'[0-9.]'),
-                      ),
-                    ],
-                    decoration:
-                        const InputDecoration(labelText: 'Credit amount'),
+                  child: _amountField(
+                    editor.credit,
+                    'Credit amount',
+                    onAmountsChanged,
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: editor.narration,
-              decoration: const InputDecoration(labelText: 'Line narration'),
             ),
           ],
         ),
       ),
     );
   }
+
+  Widget _amountField(
+    TextEditingController controller,
+    String label,
+    VoidCallback onChanged,
+  ) =>
+      TextFormField(
+        controller: controller,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        onChanged: (_) => onChanged(),
+        inputFormatters: [
+          TextInputFormatter.withFunction((oldValue, newValue) =>
+              newValue.text.isEmpty ||
+                      _journalAmountPattern.hasMatch(newValue.text)
+                  ? newValue
+                  : oldValue),
+        ],
+        decoration: InputDecoration(labelText: label),
+      );
 }
 
 class FinanceJournalDetailView extends StatefulWidget {
@@ -762,10 +1756,12 @@ class FinanceJournalDetailView extends StatefulWidget {
     super.key,
     required this.sourceType,
     required this.journalId,
+    this.service,
   });
 
   final String sourceType;
   final String journalId;
+  final FinanceJournalService? service;
 
   @override
   State<FinanceJournalDetailView> createState() =>
@@ -773,15 +1769,19 @@ class FinanceJournalDetailView extends StatefulWidget {
 }
 
 class _FinanceJournalDetailViewState extends State<FinanceJournalDetailView> {
-  final _service = FinanceJournalService();
+  late final FinanceJournalService _service;
   FinanceJournal? _journal;
   bool _loading = true;
   bool _busy = false;
+  bool _changed = false;
   String _error = '';
+  bool get _isPettyCash => widget.sourceType == 'petty-cash';
+  String get _entryLabel => _isPettyCash ? 'Petty cash entry' : 'Journal entry';
 
   @override
   void initState() {
     super.initState();
+    _service = widget.service ?? FinanceJournalService();
     unawaited(_load());
   }
 
@@ -806,30 +1806,199 @@ class _FinanceJournalDetailViewState extends State<FinanceJournalDetailView> {
     }
   }
 
-  Future<void> _runAction(
-      Future<void> Function() action, String success) async {
+  Future<void> _postJournal(FinanceJournal journal) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await action();
-      await successToast(success);
+      try {
+        await _service.postJournal(journal.id);
+      } on FinanceJournalApiException catch (error) {
+        if (error.code != 'BUDGET_LIMIT_EXCEEDED') rethrow;
+        if (!await _confirmBudgetExceeded(error)) return;
+        await _service.postJournal(
+          journal.id,
+          confirmBudgetExceeded: true,
+        );
+      }
+      _changed = true;
+      await successToast('$_entryLabel posted.');
       await _load();
     } on FinanceJournalApiException catch (error) {
       await errorToast(error.message);
     } catch (_) {
-      await errorToast('The action could not be completed.');
+      await errorToast('Unable to post $_entryLabel.');
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<bool> _confirmBudgetExceeded(
+    FinanceJournalApiException error,
+  ) async {
+    final details = error.details;
+    final detailsText = details is Map
+        ? details.entries.map((entry) => '${entry.key}: ${entry.value}').join(
+              '\n',
+            )
+        : details?.toString() ?? '';
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Budget limit exceeded'),
+            content: Text(
+              [
+                error.message,
+                if (detailsText.isNotEmpty) detailsText,
+              ].join('\n\n'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('Post anyway'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> _reverseJournal(FinanceJournal original) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final result = await _service.reverseJournal(original.id);
+      _changed = true;
+      await _load();
+      if (mounted) await _showReversalResult(original, result);
+    } on FinanceJournalApiException catch (error) {
+      await errorToast(error.message);
+    } catch (_) {
+      await errorToast('Unable to reverse $_entryLabel.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _showReversalResult(
+    FinanceJournal original,
+    Map<String, dynamic> result,
+  ) async {
+    final originalData = _resultJournal(
+      result,
+      const ['original', 'originalJournal', 'originalEntry'],
+    );
+    final reversalData = _resultJournal(
+      result,
+      const ['reversal', 'reversalJournal', 'reversalEntry'],
+    );
+    final originalVoucher = _resultText(
+          originalData,
+          const ['voucherNumber', 'voucher_number'],
+        ) ??
+        _resultText(
+          result,
+          const ['originalVoucherNumber', 'original_voucher_number'],
+        ) ??
+        original.voucherNumber;
+    final originalStatus = _resultText(originalData, const ['status']) ??
+        _resultText(result, const ['originalStatus', 'original_status']) ??
+        'Reversed';
+    final reversalVoucher = _resultText(
+          reversalData,
+          const ['voucherNumber', 'voucher_number'],
+        ) ??
+        _resultText(
+          result,
+          const ['reversalVoucherNumber', 'reversal_voucher_number'],
+        ) ??
+        'Not returned by server';
+    final reversalStatus = _resultText(reversalData, const ['status']) ??
+        _resultText(result, const ['reversalStatus', 'reversal_status']) ??
+        'Posted';
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reversal completed'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Original: $originalVoucher · $originalStatus'),
+            const SizedBox(height: 8),
+            Text('Reversal: $reversalVoucher · $reversalStatus'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Map<String, dynamic>? _resultJournal(
+    Map<String, dynamic> result,
+    List<String> keys,
+  ) {
+    for (final key in keys) {
+      final value = result[key];
+      if (value is Map) return Map<String, dynamic>.from(value);
+    }
+    return null;
+  }
+
+  String? _resultText(Map<String, dynamic>? source, List<String> keys) {
+    if (source == null) return null;
+    for (final key in keys) {
+      final value = source[key]?.toString().trim();
+      if (value != null && value.isNotEmpty) return value;
+    }
+    return null;
+  }
+
+  Future<void> _shareJournal(FinanceJournal journal) async {
+    final lines = journal.lines.map((line) {
+      final account = line.accountName.isEmpty
+          ? line.accountId
+          : '${line.accountCode} · ${line.accountName}';
+      return '$account  Debit ${line.debit}  Credit ${line.credit}'
+          '${line.narration.isEmpty ? '' : '\n${line.narration}'}';
+    }).join('\n');
+    final text = [
+      journal.voucherNumber,
+      'Date: ${_displayDate(journal.date)}',
+      'Status: ${journal.status}',
+      'Reference: ${journal.reference}',
+      'Description: ${journal.description}',
+      'Branch: ${journal.branchName}',
+      'Amount: ${_formatAmount(_journalAmount(journal))}',
+      '',
+      'Journal lines:',
+      lines,
+    ].where((line) => line.isNotEmpty).join('\n');
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: text,
+          subject: journal.voucherNumber.isEmpty
+              ? _entryLabel
+              : journal.voucherNumber,
+        ),
+      );
+    } on Exception {
+      await errorToast('Unable to share $_entryLabel.');
     }
   }
 
   bool get _canEdit =>
       MobileAppPermissions.current
           ?.canEditFinanceJournal(_journal?.status ?? '') ==
-      true;
-  bool get _canDelete =>
-      MobileAppPermissions.current
-          ?.canDeleteFinanceJournal(_journal?.status ?? '') ==
       true;
   bool get _canPost =>
       MobileAppPermissions.current
@@ -858,7 +2027,7 @@ class _FinanceJournalDetailViewState extends State<FinanceJournalDetailView> {
                   children: [
                     IconButton(
                       tooltip: 'Back',
-                      onPressed: () => Get.back<void>(),
+                      onPressed: () => Get.back(result: _changed),
                       icon: const Icon(Icons.arrow_back_ios_new, color: _ink),
                     ),
                     Expanded(
@@ -871,6 +2040,13 @@ class _FinanceJournalDetailViewState extends State<FinanceJournalDetailView> {
                         ),
                       ),
                     ),
+                    if (_journal != null)
+                      IconButton(
+                        tooltip: 'Share entry',
+                        onPressed:
+                            _busy ? null : () => _shareJournal(_journal!),
+                        icon: const Icon(Icons.ios_share, color: _green),
+                      ),
                   ],
                 ),
               ),
@@ -933,11 +2109,22 @@ class _FinanceJournalDetailViewState extends State<FinanceJournalDetailView> {
                 ),
                 const SizedBox(height: 10),
                 _detailRow('Date', _displayDate(journal.date)),
+                _detailRow(
+                  'Entry type',
+                  _sourceTypeLabel(
+                    journal.sourceType.isEmpty
+                        ? widget.sourceType
+                        : journal.sourceType,
+                  ),
+                ),
                 _detailRow('Status', journal.status),
                 _detailRow('Reference', journal.reference),
                 _detailRow('Description', journal.description),
                 _detailRow('Branch', journal.branchName),
-                _detailRow('Amount', '₹${_formatAmount(journal.amount)}'),
+                _detailRow(
+                  'Amount',
+                  '₹${_formatAmount(_journalAmount(journal))}',
+                ),
               ],
             ),
           ),
@@ -983,6 +2170,14 @@ class _FinanceJournalDetailViewState extends State<FinanceJournalDetailView> {
                       ),
                     ],
                   ),
+                  if (line.costCenter.isNotEmpty)
+                    _detailRow('Cost center', line.costCenter),
+                  if (line.taxCategoryId.isNotEmpty)
+                    _detailRow('Tax category', line.taxCategoryId),
+                  if (line.taxableAmount != '0')
+                    _detailRow('Taxable amount', line.taxableAmount),
+                  if (line.taxAmount != '0')
+                    _detailRow('Tax amount', line.taxAmount),
                   if (line.narration.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
@@ -1007,7 +2202,10 @@ class _FinanceJournalDetailViewState extends State<FinanceJournalDetailView> {
                         'journalId': journal.id,
                       },
                     );
-                    if (changed == true) await _load();
+                    if (changed == true) {
+                      _changed = true;
+                      await _load();
+                    }
                   },
             icon: const Icon(Icons.edit_outlined),
             label: const Text('Edit'),
@@ -1018,12 +2216,9 @@ class _FinanceJournalDetailViewState extends State<FinanceJournalDetailView> {
                 ? null
                 : () => _confirmAction(
                       'Post entry',
-                      'Post this journal entry?',
+                      'Post this $_entryLabel?',
                       'Post',
-                      () => _runAction(
-                        () => _service.postJournal(journal.id),
-                        'Journal entry posted.',
-                      ),
+                      () => _postJournal(journal),
                     ),
             icon: const Icon(Icons.task_alt),
             label: const Text('Post entry'),
@@ -1034,34 +2229,12 @@ class _FinanceJournalDetailViewState extends State<FinanceJournalDetailView> {
                 ? null
                 : () => _confirmAction(
                       'Reverse entry',
-                      'Reverse this posted journal entry?',
+                      'Reverse this posted $_entryLabel?',
                       'Reverse',
-                      () => _runAction(
-                        () => _service.reverseJournal(journal.id),
-                        'Journal entry reversed.',
-                      ),
+                      () => _reverseJournal(journal),
                     ),
             icon: const Icon(Icons.replay),
             label: const Text('Reverse'),
-          ),
-        if (_canDelete)
-          TextButton.icon(
-            onPressed: _busy
-                ? null
-                : () => _confirmAction(
-                      'Delete entry',
-                      'Delete this draft journal entry?',
-                      'Delete',
-                      () => _runAction(
-                        () => _service.deleteJournal(journal.id),
-                        'Journal entry deleted.',
-                      ),
-                    ),
-            icon: const Icon(Icons.delete_outline, color: AppColors.errorLight),
-            label: const Text(
-              'Delete',
-              style: TextStyle(color: AppColors.errorLight),
-            ),
           ),
       ],
     );

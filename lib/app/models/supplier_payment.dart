@@ -33,13 +33,19 @@ class SupplierPaymentCumulative {
 class SupplierPayment {
   final String id;
   final String paymentNumber;
+  final String partyType;
   final String supplierId;
   final String supplierName;
+  final String customerId;
+  final String customerName;
   final String date;
   final String invoiceMode;
   final String paymentMode;
   final double amount;
   final String purchaseInvoiceId;
+  final String customerInvoiceId;
+  final String bankAccountId;
+  final String journalId;
   final String remarks;
   final String? attachmentNamesJson;
   final String? attachmentFilesJson;
@@ -50,13 +56,19 @@ class SupplierPayment {
   const SupplierPayment({
     this.id = '',
     this.paymentNumber = '',
+    this.partyType = 'Supplier',
     this.supplierId = '',
     this.supplierName = '',
+    this.customerId = '',
+    this.customerName = '',
     this.date = '',
     this.invoiceMode = '',
     this.paymentMode = '',
     this.amount = 0,
     this.purchaseInvoiceId = '',
+    this.customerInvoiceId = '',
+    this.bankAccountId = '',
+    this.journalId = '',
     this.remarks = '',
     this.attachmentNamesJson,
     this.attachmentFilesJson,
@@ -82,13 +94,19 @@ class SupplierPayment {
   SupplierPayment withApproved(bool value) => SupplierPayment(
         id: id,
         paymentNumber: paymentNumber,
+        partyType: partyType,
         supplierId: supplierId,
         supplierName: supplierName,
+        customerId: customerId,
+        customerName: customerName,
         date: date,
         invoiceMode: invoiceMode,
         paymentMode: paymentMode,
         amount: amount,
         purchaseInvoiceId: purchaseInvoiceId,
+        customerInvoiceId: customerInvoiceId,
+        bankAccountId: bankAccountId,
+        journalId: journalId,
         remarks: remarks,
         attachmentNamesJson: attachmentNamesJson,
         attachmentFilesJson: attachmentFilesJson,
@@ -98,16 +116,28 @@ class SupplierPayment {
       );
 
   factory SupplierPayment.fromJson(Map<String, dynamic> json) {
+    final customerId = _text(json['customerId'] ?? json['customer_id']);
+    final supplierId = _text(json['supplierId'] ?? json['supplier_id']);
     return SupplierPayment(
       id: _text(json['id']),
       paymentNumber: _text(json['paymentNumber']),
-      supplierId: _text(json['supplierId']),
+      partyType: _text(json['partyType'] ?? json['party_type']).isNotEmpty
+          ? _text(json['partyType'] ?? json['party_type'])
+          : customerId.isNotEmpty
+              ? 'Customer'
+              : 'Supplier',
+      supplierId: supplierId,
       supplierName: _text(json['supplierName']),
+      customerId: customerId,
+      customerName: _text(json['customerName'] ?? json['customer_name']),
       date: _date(json['date']),
       invoiceMode: _text(json['invoiceMode']),
       paymentMode: _text(json['paymentMode']),
       amount: _number(json['amount']),
       purchaseInvoiceId: _text(json['purchaseInvoiceId']),
+      customerInvoiceId: _text(json['customerInvoiceId']),
+      bankAccountId: _text(json['bankAccountId']),
+      journalId: _text(json['journalId']),
       remarks: _text(json['remarks']),
       attachmentNamesJson: json['attachmentNames']?.toString(),
       attachmentFilesJson: json['attachmentFiles']?.toString(),
@@ -125,21 +155,36 @@ class SupplierPayment {
   }) =>
       <String, dynamic>{
         'paymentNumber': paymentNumber,
-        'supplierId': supplierId,
-        'supplierName': supplierName,
+        'partyType': partyType,
+        'supplierId': partyType == 'Supplier' ? _nullable(supplierId) : null,
+        'supplierName':
+            partyType == 'Supplier' ? _nullable(supplierName) : null,
+        'customerId': partyType == 'Customer' ? _nullable(customerId) : null,
+        'customerName':
+            partyType == 'Customer' ? _nullable(customerName) : null,
         'date': date,
         'invoiceMode': invoiceMode,
         'paymentMode': paymentMode,
         'amount': amount,
-        'purchaseInvoiceId':
-            invoiceMode == 'Cumulative' || purchaseInvoiceId.isEmpty
-                ? null
-                : purchaseInvoiceId,
+        'purchaseInvoiceId': partyType == 'Supplier' &&
+                invoiceMode == 'Invoice by Invoice' &&
+                purchaseInvoiceId.isNotEmpty
+            ? purchaseInvoiceId
+            : null,
+        'customerInvoiceId': partyType == 'Customer' &&
+                invoiceMode == 'Invoice by Invoice' &&
+                customerInvoiceId.isNotEmpty
+            ? customerInvoiceId
+            : null,
+        'bankAccountId': _nullable(bankAccountId),
+        'journalId': _nullable(journalId),
         'remarks': remarks,
         'attachmentNames': attachmentNamesJson ?? this.attachmentNamesJson,
         'attachmentFiles': attachmentFilesJson ?? this.attachmentFilesJson,
         'organizationId': organizationId,
       };
+
+  static String? _nullable(String value) => value.isEmpty ? null : value;
 
   static String _text(dynamic value) => value?.toString().trim() ?? '';
 
@@ -188,6 +233,60 @@ class SupplierPayment {
   }
 
   static const Duration _backendDateOffset = Duration(hours: 2);
+}
+
+class CustomerPaymentInvoice {
+  final String id;
+  final String number;
+  final String customerId;
+  final String customerName;
+  final String date;
+  final double total;
+  final bool approved;
+
+  const CustomerPaymentInvoice({
+    required this.id,
+    required this.number,
+    required this.customerId,
+    required this.customerName,
+    required this.date,
+    required this.total,
+    required this.approved,
+  });
+
+  factory CustomerPaymentInvoice.fromJson(Map<String, dynamic> json) {
+    final customer = json['customer'] is Map
+        ? Map<String, dynamic>.from(json['customer'] as Map)
+        : const <String, dynamic>{};
+    final id = _text(json['id'] ?? json['_id']);
+    return CustomerPaymentInvoice(
+      id: id,
+      number: _text(
+        json['invoice_no'] ?? json['directSaleNo'] ?? json['invoiceNo'] ?? id,
+      ),
+      customerId: _text(
+        json['customerId'] ?? json['customer_id'] ?? customer['id'],
+      ),
+      customerName: _text(
+        json['customerName'] ?? json['customer_name'] ?? customer['name'],
+      ),
+      date: _text(json['invoiceDate'] ?? json['invoice_date'] ?? json['date']),
+      total: _number(
+        json['invoiceTotal'] ??
+            json['invoice_total'] ??
+            json['total_amount'] ??
+            json['total'],
+      ),
+      approved: json['approved'] == true,
+    );
+  }
+
+  static String _text(dynamic value) => value?.toString().trim() ?? '';
+
+  static double _number(dynamic value) {
+    if (value is num) return value.toDouble();
+    return double.tryParse(value?.toString() ?? '') ?? 0;
+  }
 }
 
 class SupplierPaymentAttachment {

@@ -56,6 +56,8 @@ void main() {
 
       expect(request, {
         'receipt_no': 'RCP-01',
+        'partyType': 'Customer',
+        'party_type': 'Customer',
         'customer_id': 'customer-4',
         'receipt_date': '2026-10-16',
         'invoice_mode': 'Cumulative',
@@ -210,7 +212,7 @@ void main() {
     });
 
     test('uses the listed receipt when detail route returns 404', () async {
-      final listedReceipt = const CustomerReceipt(
+      const listedReceipt = CustomerReceipt(
         id: 'receipt-22',
         receiptNumber: 'RCP-22',
         date: '2026-10-16',

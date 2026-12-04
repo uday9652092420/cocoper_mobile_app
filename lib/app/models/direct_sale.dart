@@ -9,6 +9,8 @@ class DirectSale {
   final String invoiceDate;
   final String mode;
   final double invoiceTotal;
+  final double loadingCharges;
+  final bool applyLoadingChargesToCustomer;
   final String customerName;
   final String branchName;
   final String status;
@@ -26,6 +28,8 @@ class DirectSale {
     this.invoiceDate = '',
     this.mode = '',
     this.invoiceTotal = 0,
+    this.loadingCharges = 0,
+    this.applyLoadingChargesToCustomer = true,
     this.customerName = '',
     this.branchName = '',
     this.status = '',
@@ -37,6 +41,7 @@ class DirectSale {
   factory DirectSale.fromJson(Map<String, dynamic> json) {
     final customer = _map(json['customer']);
     final branch = _map(json['branch']);
+    final charges = _map(json['charges']);
     final salesOrder = _map(json['salesOrder'] ?? json['sales_order']);
     final rawSalesOrder = json['salesOrderId'] ??
         json['sales_order_id'] ??
@@ -66,6 +71,14 @@ class DirectSale {
       invoiceDate: _string(json['invoiceDate'] ?? json['invoice_date']),
       mode: _string(json['mode']),
       invoiceTotal: _double(json['invoiceTotal'] ?? json['invoice_total']),
+      loadingCharges: _double(
+        charges['loadingCharges'] ?? charges['loading_charges'],
+      ),
+      applyLoadingChargesToCustomer: _nullableBool(
+            json['applyLoadingChargesToCustomer'] ??
+                json['apply_loading_charges_to_customer'],
+          ) ??
+          true,
       customerName: _string(
         json['customerName'] ?? json['customer_name'] ?? customer['name'],
       ),

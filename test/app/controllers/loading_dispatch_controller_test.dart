@@ -49,7 +49,7 @@ void main() {
     dispatchDate: '2026-10-17',
     dispatchStatus: 'Pending',
     lines: [
-      LoadingDispatchLine(
+      const LoadingDispatchLine(
         branchId: 'branch-id',
         date: '2026-10-17',
         itemId: 'item-id',

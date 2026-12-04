@@ -21,7 +21,9 @@ class SupplierPaymentController extends GetxController {
   final SupplierPaymentRepository _repository;
   final payments = <SupplierPayment>[].obs;
   final suppliers = <LookupOption>[].obs;
+  final customers = <LookupOption>[].obs;
   final purchaseInvoices = <PurchaseInvoice>[].obs;
+  final customerInvoices = <CustomerPaymentInvoice>[].obs;
   final searchQuery = ''.obs;
   final detail = Rxn<SupplierPayment>();
   final isLoadingList = false.obs;
@@ -33,14 +35,31 @@ class SupplierPaymentController extends GetxController {
   final lookupError = ''.obs;
   final detailError = ''.obs;
   Future<void>? _lookupsRequest;
+  bool _hasLoadedPayments = false;
 
   List<SupplierPayment> get filteredPayments {
     final query = searchQuery.value.trim().toLowerCase();
     if (query.isEmpty) return payments.toList(growable: false);
     return payments.where((payment) {
       return payment.paymentNumber.toLowerCase().contains(query) ||
-          payment.supplierName.toLowerCase().contains(query);
+          payment.supplierName.toLowerCase().contains(query) ||
+          payment.customerName.toLowerCase().contains(query);
     }).toList(growable: false);
+  }
+
+  String partyName(SupplierPayment payment) {
+    final options = payment.partyType == 'Customer' ? customers : suppliers;
+    final storedName = payment.partyType == 'Customer'
+        ? payment.customerName
+        : payment.supplierName;
+    final id = payment.partyType == 'Customer'
+        ? payment.customerId
+        : payment.supplierId;
+    if (storedName.isNotEmpty) return storedName;
+    for (final option in options) {
+      if (option.id == id) return option.label;
+    }
+    return id;
   }
 
   List<PurchaseInvoice> invoicesForSupplier(
@@ -67,6 +86,103 @@ class SupplierPaymentController extends GetxController {
         (currentPaymentApplies ? editing.amount : 0);
   }
 
+  List<CustomerPaymentInvoice> invoicesForCustomer(
+    String customerId, {
+    SupplierPayment? editing,
+  }) =>
+      customerInvoices.where((invoice) {
+        return invoice.customerId == customerId &&
+            invoice.approved &&
+            invoice.total > 0 &&
+            outstandingForCustomerInvoice(invoice, editing: editing) > 0.01;
+      }).toList(growable: false)
+        ..sort((a, b) {
+          final dateOrder = _sortDate(a.date).compareTo(_sortDate(b.date));
+          if (dateOrder != 0) return dateOrder;
+          return a.id.compareTo(b.id);
+        });
+
+  double outstandingForCustomerInvoice(
+    CustomerPaymentInvoice invoice, {
+    SupplierPayment? editing,
+  }) {
+    final customerPayments = payments.where((payment) =>
+        payment.partyType == 'Customer' &&
+        payment.customerId == invoice.customerId &&
+        payment.id != editing?.id);
+    final invoiceKeys = {invoice.id, invoice.number};
+    final directPaid = customerPayments
+        .where((payment) =>
+            payment.invoiceMode == 'Invoice by Invoice' &&
+            invoiceKeys.contains(payment.customerInvoiceId))
+        .fold<double>(0, (sum, payment) => sum + payment.amount);
+    var remainingCumulative = customerPayments
+        .where((payment) => payment.invoiceMode == 'Cumulative')
+        .fold<double>(0, (sum, payment) => sum + payment.amount);
+
+    final earlierInvoices = customerInvoices
+        .where((candidate) =>
+            candidate.customerId == invoice.customerId &&
+            candidate.approved &&
+            candidate.total > 0)
+        .toList()
+      ..sort((a, b) {
+        final dateOrder = _sortDate(a.date).compareTo(_sortDate(b.date));
+        if (dateOrder != 0) return dateOrder;
+        return a.id.compareTo(b.id);
+      });
+    for (final candidate in earlierInvoices) {
+      if (candidate.id == invoice.id) break;
+      final keys = {candidate.id, candidate.number};
+      final candidatePaid = customerPayments
+          .where((payment) =>
+              payment.invoiceMode == 'Invoice by Invoice' &&
+              keys.contains(payment.customerInvoiceId))
+          .fold<double>(0, (sum, payment) => sum + payment.amount);
+      final outstanding =
+          (candidate.total - candidatePaid).clamp(0.0, double.infinity);
+      remainingCumulative =
+          (remainingCumulative - outstanding).clamp(0.0, double.infinity);
+    }
+    final outstanding =
+        (invoice.total - directPaid).clamp(0.0, double.infinity);
+    final applied = remainingCumulative.clamp(0.0, outstanding).toDouble();
+    final currentPaymentApplies = editing?.partyType == 'Customer' &&
+        editing?.customerId == invoice.customerId &&
+        editing?.invoiceMode == 'Invoice by Invoice' &&
+        invoiceKeys.contains(editing?.customerInvoiceId);
+    return outstanding -
+        applied +
+        (currentPaymentApplies ? editing!.amount : 0);
+  }
+
+  SupplierPaymentCumulative customerCumulative(
+    String customerId, {
+    SupplierPayment? editing,
+  }) {
+    final invoices = customerInvoices
+        .where((invoice) =>
+            invoice.customerId == customerId &&
+            invoice.approved &&
+            invoice.total > 0)
+        .toList();
+    final totalInvoices =
+        invoices.fold<double>(0, (sum, invoice) => sum + invoice.total);
+    final outstanding = invoices.fold<double>(
+      0,
+      (sum, invoice) =>
+          sum + outstandingForCustomerInvoice(invoice, editing: editing),
+    );
+    return SupplierPaymentCumulative(
+      totalInvoices: totalInvoices,
+      paid: (totalInvoices - outstanding).clamp(0.0, totalInvoices),
+      outstanding: outstanding,
+    );
+  }
+
+  static DateTime _sortDate(String value) =>
+      DateTime.tryParse(value) ?? DateTime.utc(1970);
+
   Future<void> loadSupplierPayments() async {
     if (isLoadingList.value) return;
     isLoadingList.value = true;
@@ -74,6 +190,7 @@ class SupplierPaymentController extends GetxController {
     listError.value = '';
     try {
       payments.assignAll(await _repository.fetchSupplierPayments());
+      _hasLoadedPayments = true;
     } catch (error) {
       hasListError.value = true;
       listError.value = 'Unable to load supplier payments: $error';
@@ -109,7 +226,9 @@ class SupplierPaymentController extends GetxController {
     try {
       await Future.wait([
         _repository.fetchSuppliers().then(suppliers.assignAll),
+        _repository.fetchCustomers().then(customers.assignAll),
         _repository.fetchPurchaseInvoices().then(purchaseInvoices.assignAll),
+        _repository.fetchCustomerInvoices().then(customerInvoices.assignAll),
       ]);
     } catch (error) {
       lookupError.value = 'Unable to load supplier payment options: $error';
@@ -129,8 +248,11 @@ class SupplierPaymentController extends GetxController {
     try {
       // The backend has no GET /supplier-payments/:id route. Its listing
       // returns full records by ID, including both attachment fields.
-      final records = await _repository.fetchSupplierPayments();
+      final records = _hasLoadedPayments
+          ? payments.toList(growable: false)
+          : await _repository.fetchSupplierPayments();
       payments.assignAll(records);
+      _hasLoadedPayments = true;
       for (final payment in records) {
         if (payment.id == id) {
           detail.value = payment;
@@ -415,14 +537,23 @@ class SupplierPaymentController extends GetxController {
         date.toIso8601String().substring(0, 10) != payment.date) {
       return 'Enter a valid payment date.';
     }
-    if (payment.supplierId.trim().isEmpty) return 'Select a supplier.';
-    if (!const {'Invoice by Invoice', 'Cumulative'}
+    if (!const {'Supplier', 'Customer'}.contains(payment.partyType)) {
+      return 'Select a party type.';
+    }
+    if (payment.partyType == 'Supplier' && payment.supplierId.trim().isEmpty) {
+      return 'Select a supplier.';
+    }
+    if (payment.partyType == 'Customer' && payment.customerId.trim().isEmpty) {
+      return 'Select a customer.';
+    }
+    if (!const {'Invoice by Invoice', 'Cumulative', 'Advance'}
         .contains(payment.invoiceMode)) {
       return 'Select an invoice mode.';
     }
-    if (payment.invoiceMode == 'Invoice by Invoice' &&
-        payment.purchaseInvoiceId.trim().isEmpty) {
-      return 'Select a purchase invoice.';
+    if (payment.partyType == 'Customer' &&
+        payment.invoiceMode == 'Invoice by Invoice' &&
+        payment.customerInvoiceId.trim().isEmpty) {
+      return 'Select a customer invoice.';
     }
     if (!const {'Cash', 'Bank', 'UPI'}.contains(payment.paymentMode)) {
       return 'Select a supported payment mode.';
@@ -440,8 +571,44 @@ class SupplierPaymentController extends GetxController {
     SupplierPayment payment,
     SupplierPayment? existingPayment,
   ) {
-    if (payment.invoiceMode == 'Cumulative') return null;
+    if (payment.invoiceMode != 'Invoice by Invoice') return null;
+    if (payment.partyType == 'Customer') {
+      final sameInvoice = existingPayment != null &&
+          existingPayment.partyType == 'Customer' &&
+          existingPayment.customerId == payment.customerId &&
+          existingPayment.invoiceMode == 'Invoice by Invoice' &&
+          existingPayment.customerInvoiceId == payment.customerInvoiceId;
+      CustomerPaymentInvoice? selected;
+      for (final invoice in customerInvoices) {
+        if (invoice.id == payment.customerInvoiceId ||
+            invoice.number == payment.customerInvoiceId) {
+          selected = invoice;
+          break;
+        }
+      }
+      if (selected == null) {
+        if (sameInvoice && payment.amount == existingPayment.amount) {
+          return null;
+        }
+        return 'The selected customer invoice is unavailable. Reload invoices '
+            'before changing its payment.';
+      }
+      if (selected.customerId != payment.customerId) {
+        return 'The customer invoice does not belong to the selected customer.';
+      }
+      if (!sameInvoice && !selected.approved) {
+        return 'Select an approved customer invoice.';
+      }
+      if (payment.amount >
+          outstandingForCustomerInvoice(selected, editing: existingPayment) +
+              0.01) {
+        return 'Amount exceeds the available invoice balance.';
+      }
+      return null;
+    }
+    if (payment.purchaseInvoiceId.trim().isEmpty) return null;
     final sameInvoice = existingPayment != null &&
+        existingPayment.partyType == 'Supplier' &&
         existingPayment.supplierId == payment.supplierId &&
         existingPayment.invoiceMode == 'Invoice by Invoice' &&
         existingPayment.purchaseInvoiceId == payment.purchaseInvoiceId;

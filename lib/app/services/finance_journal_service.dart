@@ -16,28 +16,19 @@ typedef FinancePutRequest = Future<Response<dynamic>?> Function(
   String endpoint,
   Map<String, dynamic> body,
 );
-typedef FinanceDeleteRequest = Future<Response<dynamic>?> Function(
-  String endpoint,
-);
 
 class FinanceJournalService {
   FinanceJournalService({
     FinanceGetRequest? get,
     FinancePostRequest? post,
     FinancePutRequest? put,
-    FinanceDeleteRequest? delete,
   })  : _get = get ?? ApiService.get,
         _post = post ?? ApiService.post,
-        _put = put ?? ApiService.put,
-        _delete = delete ?? _defaultDelete;
+        _put = put ?? ApiService.put;
 
   final FinanceGetRequest _get;
   final FinancePostRequest _post;
   final FinancePutRequest _put;
-  final FinanceDeleteRequest _delete;
-
-  static Future<Response<dynamic>?> _defaultDelete(String endpoint) =>
-      ApiService.delete(endpoint);
 
   Future<List<FinanceJournal>> fetchJournals({
     required String sourceType,
@@ -111,6 +102,24 @@ class FinanceJournalService {
     }).toList(growable: false);
   }
 
+  Future<List<FinanceTaxCategory>> fetchTaxCategories() async {
+    final response = await _get(EndPoints.financeTaxCategories);
+    final data = _requireData(response, 'Unable to load tax categories.');
+    if (data is! List) {
+      throw const FinanceJournalApiException(
+        'The server returned an invalid tax category list.',
+      );
+    }
+    return data.map((row) {
+      if (row is! Map) {
+        throw const FinanceJournalApiException(
+          'The server returned an invalid tax category.',
+        );
+      }
+      return FinanceTaxCategory.fromJson(Map<String, dynamic>.from(row));
+    }).toList(growable: false);
+  }
+
   Future<List<FinanceBankAccount>> fetchBankAccounts() async {
     final response = await _get(EndPoints.financeBankAccounts);
     final data = _requireData(response, 'Unable to load cash accounts.');
@@ -129,8 +138,12 @@ class FinanceJournalService {
     }).toList(growable: false);
   }
 
-  Future<({List<FinanceBranch> branches, String defaultBranchId})>
-      fetchBranches() async {
+  Future<
+      ({
+        List<FinanceBranch> branches,
+        String defaultBranchId,
+        String organizationName,
+      })> fetchBranches() async {
     final response = await _get(EndPoints.mobileBootstrap);
     final data = _requireData(response, 'Unable to load assigned branches.');
     if (data is! Map || data['branches'] is! List) {
@@ -146,15 +159,52 @@ class FinanceJournalService {
       }
       return FinanceBranch.fromJson(Map<String, dynamic>.from(row));
     }).toList(growable: false);
+    final organization = data['organization'];
+    final organizationName = organization is Map
+        ? (organization['organization_name'] ?? organization['name'])
+                ?.toString()
+                .trim() ??
+            ''
+        : (data['organization_name'] ?? data['organizationName'])
+                ?.toString()
+                .trim() ??
+            '';
     return (
       branches: branches,
       defaultBranchId: data['default_branch_id']?.toString().trim() ?? '',
+      organizationName: organizationName,
     );
   }
 
-  Future<void> createJournal(Map<String, dynamic> payload) async {
-    final response = await _post(EndPoints.financeJournals, payload);
-    _requireData(response, 'Unable to save journal entry.');
+  Future<FinanceJournal> createJournal(
+    Map<String, dynamic> payload, {
+    required String journalType,
+  }) async {
+    if (journalType.trim().isEmpty) {
+      throw const FinanceJournalApiException(
+        'A journal type is required to save this entry.',
+      );
+    }
+    final response = await _post(
+      EndPoints.financeJournals,
+      <String, dynamic>{
+        ...payload,
+        'journalType': journalType,
+      },
+    );
+    final data = _requireData(response, 'Unable to save journal entry.');
+    if (data is! Map) {
+      throw const FinanceJournalApiException(
+        'The server returned an invalid saved journal entry.',
+      );
+    }
+    final journal = FinanceJournal.fromJson(Map<String, dynamic>.from(data));
+    if (journal.id.isEmpty || journal.voucherNumber.isEmpty) {
+      throw const FinanceJournalApiException(
+        'The server did not return the saved journal voucher number.',
+      );
+    }
+    return journal;
   }
 
   Future<void> updateJournal(
@@ -178,15 +228,21 @@ class FinanceJournalService {
     _requireData(response, 'Unable to post journal entry.');
   }
 
-  Future<void> reverseJournal(String id) async {
-    final response =
-        await _post(EndPoints.financeJournalReverse(id), <String, dynamic>{});
-    _requireData(response, 'Unable to reverse journal entry.');
-  }
-
-  Future<void> deleteJournal(String id) async {
-    final response = await _delete(EndPoints.financeJournal(id));
-    _requireData(response, 'Unable to delete journal entry.');
+  Future<Map<String, dynamic>> reverseJournal(
+    String id, {
+    String? date,
+  }) async {
+    final response = await _post(
+      EndPoints.financeJournalReverse(id),
+      date == null ? null : <String, dynamic>{'date': date},
+    );
+    final data = _requireData(response, 'Unable to reverse journal entry.');
+    if (data is! Map) {
+      throw const FinanceJournalApiException(
+        'The server returned invalid reversal details.',
+      );
+    }
+    return Map<String, dynamic>.from(data);
   }
 
   dynamic _requireData(Response<dynamic>? response, String fallback) {
@@ -199,7 +255,10 @@ class FinanceJournalService {
       throw FinanceJournalApiException(
         _errorMessage(body, fallback, status),
         code: _errorCode(body),
-        details: body is Map ? body['details'] : null,
+        details: body is Map
+            ? body['details'] ??
+                (body['error'] is Map ? body['error']['details'] : null)
+            : null,
         statusCode: status,
       );
     }

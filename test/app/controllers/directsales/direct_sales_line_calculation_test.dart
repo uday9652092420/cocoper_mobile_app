@@ -237,6 +237,19 @@ void main() {
       expect(total(loadingCharges: 50.25), 50.25);
     });
 
+    test('excluded loading charge remains outside the billed total', () {
+      expect(
+        DirectSalesController.calculateInvoiceTotal(
+          salesAmount: 100,
+          gunnyBagAmount: 10,
+          additionalCharges: 5,
+          loadingCharges: 20,
+          applyLoadingChargesToCustomer: false,
+        ),
+        115,
+      );
+    });
+
     test('both decimal charges are included once with item and bag amounts',
         () {
       expect(
@@ -341,10 +354,13 @@ void main() {
       await pumpForm(tester);
 
       final initialFieldCount = find.byType(TextFormField).evaluate().length;
-      expect(find.byType(Checkbox), findsOneWidget);
+      const piecesPercentageCheckbox = ValueKey(
+        'direct-sales-pieces-percentage',
+      );
+      expect(find.byKey(piecesPercentageCheckbox), findsOneWidget);
 
-      await tester.ensureVisible(find.byType(Checkbox));
-      await tester.tap(find.byType(Checkbox));
+      await tester.ensureVisible(find.byKey(piecesPercentageCheckbox));
+      await tester.tap(find.byKey(piecesPercentageCheckbox));
       await tester.pumpAndSettle();
       expect(find.byType(TextFormField), findsNWidgets(initialFieldCount + 1));
 
@@ -356,17 +372,17 @@ void main() {
       await tester.ensureVisible(find.text('Pieces').first);
       await tester.tap(find.text('Pieces').first);
       await tester.pumpAndSettle();
-      expect(find.byType(Checkbox), findsNothing);
+      expect(find.byKey(piecesPercentageCheckbox), findsNothing);
       expect(find.byType(TextFormField), findsNWidgets(initialFieldCount + 4));
 
       await tester.ensureVisible(find.text('Tonnage'));
       await tester.tap(find.text('Tonnage'));
       await tester.pumpAndSettle();
-      expect(find.byType(Checkbox), findsOneWidget);
+      expect(find.byKey(piecesPercentageCheckbox), findsOneWidget);
       expect(find.byType(TextFormField), findsNWidgets(initialFieldCount + 4));
 
-      await tester.ensureVisible(find.byType(Checkbox));
-      await tester.tap(find.byType(Checkbox));
+      await tester.ensureVisible(find.byKey(piecesPercentageCheckbox));
+      await tester.tap(find.byKey(piecesPercentageCheckbox));
       await tester.pumpAndSettle();
       expect(find.byType(TextFormField), findsNWidgets(initialFieldCount + 6));
     });
@@ -383,8 +399,12 @@ void main() {
       await tester.enterText(fieldAt(5), '2');
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.byType(Checkbox));
-      await tester.tap(find.byType(Checkbox));
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('direct-sales-pieces-percentage')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('direct-sales-pieces-percentage')),
+      );
       await tester.pumpAndSettle();
       await tester.enterText(fieldAt(4), '25');
       await tester.pumpAndSettle();
@@ -404,7 +424,9 @@ void main() {
       );
       expect(find.text('₹150.00'), findsWidgets);
 
-      await tester.tap(find.byType(Checkbox));
+      await tester.tap(
+        find.byKey(const ValueKey('direct-sales-pieces-percentage')),
+      );
       await tester.pumpAndSettle();
       final restoredDiscount = tester.widget<TextFormField>(fieldAt(3));
       expect(restoredDiscount.controller!.text, '20');
@@ -421,38 +443,31 @@ void main() {
       );
     });
 
-    testWidgets('charge fields accept, update, edit, and clear amounts',
+    testWidgets('loading charge field accepts, updates, and clears amounts',
         (tester) async {
       await pumpForm(tester);
 
-      Finder additionalField() {
-        final fields = find.byType(TextFormField);
-        return fields.at(fields.evaluate().length - 2);
-      }
+      final loadingField = find.byKey(
+        const ValueKey('direct-sale-loading-charges-field'),
+      );
+      expect(find.text('Additional Charges'), findsOneWidget);
 
-      Finder loadingField() => find.byType(TextFormField).last;
-
-      await tester.ensureVisible(additionalField());
-      await tester.enterText(additionalField(), '125.50');
+      await tester.ensureVisible(loadingField);
+      await tester.enterText(loadingField, '50.25');
       await tester.pumpAndSettle();
-      expect(find.text('₹125.50'), findsWidgets);
+      expect(
+        tester.widget<TextFormField>(loadingField).controller!.text,
+        '50.25',
+      );
+      expect(find.text('₹50'), findsWidgets);
 
-      await tester.ensureVisible(loadingField());
-      await tester.enterText(loadingField(), '50.25');
+      await tester.enterText(loadingField, '10.25');
       await tester.pumpAndSettle();
-      expect(find.text('₹175.75'), findsWidgets);
+      expect(find.text('₹10'), findsWidgets);
 
-      await tester.enterText(additionalField(), '10.25');
+      await tester.enterText(loadingField, '');
       await tester.pumpAndSettle();
-      expect(find.text('₹60.50'), findsWidgets);
-
-      await tester.enterText(additionalField(), '');
-      await tester.pumpAndSettle();
-      expect(find.text('₹50.25'), findsWidgets);
-
-      await tester.enterText(loadingField(), '');
-      await tester.pumpAndSettle();
-      expect(find.text('₹0.00'), findsWidgets);
+      expect(find.text('₹0'), findsWidgets);
     });
 
     testWidgets('Bag Bharthi accepts a user-entered value', (tester) async {
@@ -466,12 +481,14 @@ void main() {
       final field = tester.widget<TextFormField>(bagBharthiField);
       expect(field.controller!.text, '2.75');
       expect(
-        tester.widget<TextField>(
-          find.descendant(
-            of: bagBharthiField,
-            matching: find.byType(TextField),
-          ),
-        ).readOnly,
+        tester
+            .widget<TextField>(
+              find.descendant(
+                of: bagBharthiField,
+                matching: find.byType(TextField),
+              ),
+            )
+            .readOnly,
         isFalse,
       );
     });

@@ -31,7 +31,6 @@ class _NewDirectSaleViewState extends State<NewDirectSaleView> {
   final DirectSalesController _controller = Get.find<DirectSalesController>();
   final _formKey = GlobalKey<FormState>();
   final _dateController = TextEditingController();
-  final _additionalChargesController = TextEditingController();
   final _loadingChargesController = TextEditingController();
   final List<_SaleLineEditor> _lines = [];
   final List<_BagEditor> _bags = [];
@@ -42,6 +41,7 @@ class _NewDirectSaleViewState extends State<NewDirectSaleView> {
   String _selectedSalesOrderNo = '';
   late String _mode;
   bool _piecesPercentageEnabled = false;
+  bool _applyLoadingChargesToCustomer = true;
 
   @override
   void initState() {
@@ -118,6 +118,9 @@ class _NewDirectSaleViewState extends State<NewDirectSaleView> {
       _bags.add(editor);
     }
 
+    _loadingChargesController.text = sale.loadingCharges.toString();
+    _applyLoadingChargesToCustomer = sale.applyLoadingChargesToCustomer;
+
     if (_bags.isEmpty) {
       _bags.add(_BagEditor());
     }
@@ -132,7 +135,6 @@ class _NewDirectSaleViewState extends State<NewDirectSaleView> {
     _bags
       ..clear()
       ..add(_BagEditor());
-    _additionalChargesController.clear();
     _loadingChargesController.clear();
     _piecesPercentageEnabled = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -175,7 +177,6 @@ class _NewDirectSaleViewState extends State<NewDirectSaleView> {
         _controller.branches.any((branch) => branch.id == order.branchId)) {
       _branchId = order.branchId;
     }
-    _additionalChargesController.clear();
     _loadingChargesController.clear();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       for (final line in oldLines) {
@@ -316,7 +317,6 @@ class _NewDirectSaleViewState extends State<NewDirectSaleView> {
   @override
   void dispose() {
     _dateController.dispose();
-    _additionalChargesController.dispose();
     _loadingChargesController.dispose();
     for (final line in _lines) {
       line.dispose();
@@ -508,6 +508,7 @@ class _NewDirectSaleViewState extends State<NewDirectSaleView> {
                   width: 20,
                   height: 20,
                   child: Checkbox(
+                    key: const ValueKey('direct-sales-pieces-percentage'),
                     value: _piecesPercentageEnabled,
                     onChanged: (value) =>
                         _setPiecesPercentageEnabled(value ?? false),
@@ -802,19 +803,41 @@ class _NewDirectSaleViewState extends State<NewDirectSaleView> {
           ),
           const SizedBox(height: 12),
           _numberField(
-            label: 'Additional Charges',
-            controller: _additionalChargesController,
-            onChanged: (_) => setState(() {}),
-          ),
-          const SizedBox(height: 12),
-          _numberField(
             label: 'Loading Charges',
             controller: _loadingChargesController,
+            key: const ValueKey('direct-sale-loading-charges-field'),
             onChanged: (_) => setState(() {}),
+          ),
+          Material(
+            color: Colors.transparent,
+            child: CheckboxListTile(
+              key: const ValueKey('direct-sale-apply-loading-charges'),
+              value: _applyLoadingChargesToCustomer,
+              onChanged: _loadingChargesOptionReadOnly
+                  ? null
+                  : (value) => setState(
+                        () => _applyLoadingChargesToCustomer = value ?? false,
+                      ),
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text(
+                'Apply Loading Charges to Customer',
+                style: TextStyle(fontSize: 13, color: _kInk),
+              ),
+            ),
           ),
         ],
       ),
     );
+  }
+
+  bool get _loadingChargesOptionReadOnly {
+    final sale = widget.sale;
+    if (sale == null) return false;
+    final status = sale.status.trim().toLowerCase();
+    return sale.approved != false || status == 'approved' || status == 'posted';
   }
 
   Widget _buildTotalCard() {
@@ -1633,8 +1656,9 @@ class _NewDirectSaleViewState extends State<NewDirectSaleView> {
             mode: _mode,
             lines: lines,
             gunnyBags: gunnyBags,
-            additionalCharges: _number(_additionalChargesController),
+            additionalCharges: 0,
             loadingCharges: _number(_loadingChargesController),
+            applyLoadingChargesToCustomer: _applyLoadingChargesToCustomer,
             salesOrderNo: salesOrderNo,
           )
         : await _controller.updateDirectSale(
@@ -1645,8 +1669,9 @@ class _NewDirectSaleViewState extends State<NewDirectSaleView> {
             mode: _mode,
             lines: lines,
             gunnyBags: gunnyBags,
-            additionalCharges: _number(_additionalChargesController),
+            additionalCharges: 0,
             loadingCharges: _number(_loadingChargesController),
+            applyLoadingChargesToCustomer: _applyLoadingChargesToCustomer,
             salesOrderNo: salesOrderNo,
           );
     if (saved && mounted) Get.back<dynamic>(result: true);
@@ -1696,15 +1721,15 @@ class _NewDirectSaleViewState extends State<NewDirectSaleView> {
     return DirectSalesController.calculateInvoiceTotal(
       salesAmount: _salesLinesTotal(),
       gunnyBagAmount: _gunnyBagsTotal(),
-      additionalCharges: _number(_additionalChargesController),
+      additionalCharges: 0,
       loadingCharges: _number(_loadingChargesController),
+      applyLoadingChargesToCustomer: _applyLoadingChargesToCustomer,
     );
   }
 
   double _chargesTotal() {
     return SalesOrderController.roundValue(
-      _number(_additionalChargesController) +
-          _number(_loadingChargesController),
+      _number(_loadingChargesController),
       2,
     );
   }

@@ -21,6 +21,10 @@ class PurchaseInvoice {
   final double marketCess;
   final double bagsAndSticks;
   final double freight;
+  final bool applyLoadingCostInventory;
+  final bool applyMarketCessInventory;
+  final bool applyBagsAndSticksInventory;
+  final bool applyFreightInventory;
   final double grandTotal;
   final double outstandingAmount;
   final String status;
@@ -43,6 +47,10 @@ class PurchaseInvoice {
     this.marketCess = 0,
     this.bagsAndSticks = 0,
     this.freight = 0,
+    this.applyLoadingCostInventory = false,
+    this.applyMarketCessInventory = false,
+    this.applyBagsAndSticksInventory = false,
+    this.applyFreightInventory = false,
     this.grandTotal = 0,
     this.outstandingAmount = 0,
     this.status = '',
@@ -54,9 +62,9 @@ class PurchaseInvoice {
     final rawLines = json['lines'];
     final parsedLines = rawLines is List
         ? rawLines
-              .whereType<Map<String, dynamic>>()
-              .map(PurchaseInvoiceLine.fromJson)
-              .toList()
+            .whereType<Map<String, dynamic>>()
+            .map(PurchaseInvoiceLine.fromJson)
+            .toList()
         : <PurchaseInvoiceLine>[];
 
     final rawSupplier = json['supplier'];
@@ -107,6 +115,20 @@ class PurchaseInvoice {
         json['bagsAndSticks'] ?? json['bags_and_sticks'],
       ),
       freight: _double(json['freight']),
+      applyLoadingCostInventory: _bool(
+        json['applyLoadingCostInventory'] ??
+            json['apply_loading_cost_inventory'],
+      ),
+      applyMarketCessInventory: _bool(
+        json['applyMarketCessInventory'] ?? json['apply_market_cess_inventory'],
+      ),
+      applyBagsAndSticksInventory: _bool(
+        json['applyBagsAndSticksInventory'] ??
+            json['apply_bags_and_sticks_inventory'],
+      ),
+      applyFreightInventory: _bool(
+        json['applyFreightInventory'] ?? json['apply_freight_inventory'],
+      ),
       grandTotal: _double(
         json['grandTotal'] ??
             json['grand_total'] ??

@@ -47,6 +47,10 @@ import 'package:cocoper_mobile/app/services/mobile_app_permissions.dart';
 import 'package:get/get.dart';
 import 'package:cocoper_mobile/app/views/directsales/new_direct_sale_view.dart';
 import 'package:cocoper_mobile/app/views/finance/finance_journal_views.dart';
+import 'package:cocoper_mobile/app/views/finance/journalentries/addnewjournalentry_view.dart';
+import 'package:cocoper_mobile/app/views/finance/journalentries/savedjournalentries_view.dart';
+import 'package:cocoper_mobile/app/views/finance/prettycash/newprettycash_view.dart';
+import 'package:cocoper_mobile/app/views/finance/prettycash/saveprettycash_view.dart';
 import 'package:cocoper_mobile/app/models/statements_report.dart';
 import 'package:cocoper_mobile/app/views/reportsstatements/customerstatement_view.dart';
 import 'package:cocoper_mobile/app/views/reportsstatements/pending&dispatch_view.dart';
@@ -265,25 +269,25 @@ class AppPages {
 
     GetPage(
       name: Routes.financeJournals,
-      page: () => const FinanceJournalListView(
-        sourceType: 'journal-entry',
-      ),
+      page: () => const SavedJournalEntriesView(),
     ),
     GetPage(
       name: Routes.pettyCash,
-      page: () => const FinanceJournalListView(
-        sourceType: 'petty-cash',
-      ),
+      page: () => const SavePrettyCashView(),
     ),
     GetPage(
       name: Routes.financeJournalForm,
       page: () {
         final argument = Get.arguments;
         final values = argument is Map ? argument : const <String, dynamic>{};
-        return FinanceJournalFormView(
-          sourceType: values['sourceType']?.toString() ?? 'journal-entry',
-          journalId: values['journalId']?.toString(),
-        );
+        final sourceType = values['sourceType']?.toString() ?? 'journal-entry';
+        final journalId = values['journalId']?.toString();
+        return sourceType == 'petty-cash'
+            ? NewPrettyCashView(journalId: journalId)
+            : AddNewJournalEntryView(
+                sourceType: sourceType,
+                journalId: journalId,
+              );
       },
     ),
     GetPage(

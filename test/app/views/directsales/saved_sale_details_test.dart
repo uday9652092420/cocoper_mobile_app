@@ -5,6 +5,7 @@ import 'package:cocoper_mobile/app/models/lookup_option.dart';
 import 'package:cocoper_mobile/app/routes/app_routes.dart';
 import 'package:cocoper_mobile/app/routes/app_pages.dart';
 import 'package:cocoper_mobile/app/views/directsales/viewsavedsale_view.dart';
+import 'package:cocoper_mobile/app/views/directsales/new_direct_sale_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -124,6 +125,139 @@ void main() {
     expect(find.text('Edit'), findsOneWidget);
   });
 
+  testWidgets(
+    'loading charge option restores, toggles billed total, and preserves selection',
+    (tester) async {
+      final sale = DirectSale.fromJson({
+        'id': 'sale-2',
+        'directSaleNo': 'RDSO-06',
+        'customerId': 'customer-1',
+        'customerName': 'Customer One',
+        'branchId': 'branch-1',
+        'invoiceDate': '2026-10-10',
+        'mode': 'tonage',
+        'invoiceTotal': 100,
+        'status': 'Pending',
+        'approved': false,
+        'charges': {'loadingCharges': 10},
+        'applyLoadingChargesToCustomer': false,
+        'lines': [
+          {
+            'itemId': 'item-1',
+            'itemName': 'Coconut Bondam',
+            'quantity': 1,
+            'pieces': 1,
+            'actualQuantity': 1,
+            'salesPrice': 100,
+            'salesAmount': 100,
+          },
+        ],
+      });
+
+      await tester.pumpWidget(
+        GetMaterialApp(home: NewDirectSaleView(sale: sale)),
+      );
+      await tester.pumpAndSettle();
+
+      final option = find.byKey(
+        const ValueKey('direct-sale-apply-loading-charges'),
+      );
+      expect(tester.widget<CheckboxListTile>(option).value, isFalse);
+      expect(
+        tester
+            .widget<TextFormField>(
+              find.byKey(
+                const ValueKey('direct-sale-loading-charges-field'),
+              ),
+            )
+            .controller
+            ?.text,
+        '10.0',
+      );
+
+      String invoiceTotalText() {
+        final totalRow = find
+            .ancestor(
+              of: find.text('Invoice Total'),
+              matching: find.byType(Row),
+            )
+            .first;
+        return tester
+            .widgetList<Text>(
+              find.descendant(of: totalRow, matching: find.byType(Text)),
+            )
+            .last
+            .data!;
+      }
+
+      expect(invoiceTotalText(), '₹100');
+      expect(find.text('Customer One'), findsWidgets);
+      expect(find.text('Coconut Bondam'), findsWidgets);
+
+      await tester.ensureVisible(option);
+      await tester.pumpAndSettle();
+      await tester.tap(option);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<CheckboxListTile>(option).value, isTrue);
+      expect(invoiceTotalText(), '₹110');
+      expect(find.text('Customer One'), findsWidgets);
+      expect(find.text('Coconut Bondam'), findsWidgets);
+    },
+  );
+
+  testWidgets('new Direct Sale applies loading charges by default', (
+    tester,
+  ) async {
+    final controller = Get.find<DirectSalesController>();
+    controller.directSales.assignAll([sale]);
+
+    await tester.pumpWidget(
+      const GetMaterialApp(home: NewDirectSaleView()),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      tester
+          .widget<CheckboxListTile>(
+            find.byKey(
+              const ValueKey('direct-sale-apply-loading-charges'),
+            ),
+          )
+          .value,
+      isTrue,
+    );
+  });
+
+  testWidgets('approved direct sale disables loading charge option', (
+    tester,
+  ) async {
+    final approvedSale = DirectSale.fromJson({
+      'id': 'sale-approved',
+      'customerId': 'customer-1',
+      'branchId': 'branch-1',
+      'status': 'Approved',
+      'approved': true,
+      'applyLoadingChargesToCustomer': false,
+    });
+
+    await tester.pumpWidget(
+      GetMaterialApp(home: NewDirectSaleView(sale: approvedSale)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      tester
+          .widget<CheckboxListTile>(
+            find.byKey(
+              const ValueKey('direct-sale-apply-loading-charges'),
+            ),
+          )
+          .onChanged,
+      isNull,
+    );
+  });
+
   testWidgets('details view handles missing route model', (tester) async {
     await tester.pumpWidget(
       const GetMaterialApp(home: ViewSavedSaleView()),
@@ -229,6 +363,9 @@ class _FakeDirectSalesController extends DirectSalesController {
                   invoiceDate: existing.invoiceDate,
                   mode: existing.mode,
                   invoiceTotal: existing.invoiceTotal,
+                  loadingCharges: existing.loadingCharges,
+                  applyLoadingChargesToCustomer:
+                      existing.applyLoadingChargesToCustomer,
                   status: 'Approved',
                   approved: true,
                   lines: existing.lines,
@@ -252,6 +389,7 @@ class _FakeDirectSalesController extends DirectSalesController {
     required List<DirectSaleGunnyBag> gunnyBags,
     required double additionalCharges,
     required double loadingCharges,
+    bool applyLoadingChargesToCustomer = true,
     String salesOrderNo = '',
   }) async {
     updateCount++;
@@ -282,7 +420,11 @@ class _FakeDirectSalesController extends DirectSalesController {
                     gunnyBagAmount: bagTotal,
                     additionalCharges: additionalCharges,
                     loadingCharges: loadingCharges,
+                    applyLoadingChargesToCustomer:
+                        applyLoadingChargesToCustomer,
                   ),
+                  loadingCharges: loadingCharges,
+                  applyLoadingChargesToCustomer: applyLoadingChargesToCustomer,
                   status: existing.status,
                   approved: existing.approved,
                   lines: lines,

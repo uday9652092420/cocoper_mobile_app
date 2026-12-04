@@ -332,7 +332,7 @@ class _TestLoadingDispatchController extends LoadingDispatchController {
       invoiceGenerated: dispatch.invoiceGenerated,
       lines: dispatch.lines,
     );
-    this.dispatches.assignAll([approvedDispatch]);
+    dispatches.assignAll([approvedDispatch]);
     return true;
   }
 }

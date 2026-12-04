@@ -285,9 +285,7 @@ class _SavedSupplierPaymentsViewState extends State<SavedSupplierPaymentsView> {
             ),
             const SizedBox(height: 7),
             Text(
-              payment.supplierName.isEmpty
-                  ? payment.supplierId
-                  : payment.supplierName,
+              '${payment.partyType} · ${_controller.partyName(payment)}',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 13, color: _muted),

@@ -152,7 +152,7 @@ HTTP 401 on an authenticated request clears the session. HTTP 403 retains the ex
 | Supplier Payment | GET/POST /supplier-payments; PUT /supplier-payments/:id | POST /supplier-payments/:id/approve | DELETE /supplier-payments/:id |
 | Labour Payment | GET /labour-attendance; POST {records:[...]}; PUT /labour-attendance/:id | PATCH /labour-attendance/group/:groupId/status {status} | DELETE /labour-attendance/group/:groupId |
 | Cash & Bank Expenses (P&L read only in mobile) | GET/POST /cash-bank-expenses; PUT /cash-bank-expenses/:id | POST /cash-bank-expenses/:id/approve | DELETE /cash-bank-expenses/:id |
-| Journal Entries and Petty Cash | GET/POST /finance/journals; GET/PUT /finance/journals/:id | POST /finance/journals/:id/post; POST /finance/journals/:id/reverse | Draft-only DELETE /finance/journals/:id |
+| Journal Entries and Petty Cash | GET/POST /finance/journals; GET/PUT /finance/journals/:id | POST /finance/journals/:id/post; POST /finance/journals/:id/reverse | Not available; the current backend has no journal DELETE route |
 | Bag Purchase | GET/POST /bag-purchases; GET/PUT /bag-purchases/:id | Not verified | DELETE /bag-purchases/:id |
 
 Journal Entries and Petty Cash use the same Finance journal API; there is no
@@ -161,7 +161,9 @@ separate petty-cash resource. List requests filter with
 `branchId`. Create/update bodies use `journalType`, `date` (`YYYY-MM-DD`),
 `branchId`, optional `reference` and `description`, and `lines`. Each line
 contains `accountId`, `debit`, `credit`, and optional `branchId` and
-`narration`. Draft lines must have at least two rows and each row must contain
+`narration`, `costCenter`, and tax fields. The mobile form never edits or sends
+a voucher number; it displays the server-generated number returned by create.
+Draft lines must have at least two rows and each row must contain
 exactly one non-zero debit or credit; the backend requires equal, positive
 debit/credit totals before posting. The backend accepts up to four decimal
 places.
@@ -170,21 +172,50 @@ Petty Cash sends `journalType: "petty-cash"` and uses debit lines for expense
 accounts plus one balancing credit line for a selected Cash-type ledger
 account. The app loads authorized branches from `/mobile/bootstrap`, active
 chart accounts from `/finance/accounts`, and registered cash ledger mappings
-from `/finance/bank-accounts`. The bank-account endpoint also requires
+from `/finance/bank-accounts`. Tax categories are loaded from
+`/finance/tax-categories`; category, taxable amount, and tax amount are editable
+and saved with each line. The form shows the authenticated organization as a
+read-only Business unit and creates entries as Draft. Supplier IDs are not
+accepted by the journal API. The bank-account endpoint also requires
 `bank-cash-accounts.read`; a cash record must be active and linked to an active
 Assets/Account ledger before it can be selected.
 
 Responses use `{success, data}` for Finance routes. Access requires
-`finance-transactions.read/create/edit/delete/post`; reversals require
-`finance-transactions.approve`. The mobile app only offers edit/delete for
-Draft entries, post for Draft entries, and reverse for Posted entries. Draft
-deletion removes its journal lines and header atomically; posted journals
-cannot be deleted.
+`finance-transactions.read/create/edit/post`; reversals require
+`finance-transactions.approve`. The mobile app only offers edit for Draft
+entries, post for Draft entries, and reverse for Posted entries. It does not
+offer deletion because the current backend has no journal DELETE route.
 
-The current journal-list backend supports only `sourceType` and `branchId` and
-returns at most 500 records. Mobile search, status, and date-range filters are
-applied locally to those authorized results; do not send unsupported date,
-search, status, or pagination parameters.
+Finance forms search active accounts, show live debit/credit/difference totals,
+retain supported cost-center and tax fields during edits, and validate balanced
+amounts before saving. The current finance journal contract does not persist
+supplier IDs, hierarchical cost-center allocations, fiscal-year IDs, or
+workflow statuses; the mobile form does not claim to save those values.
+Maker/Approver workflow actions are not implemented in the mobile client.
+Budget-limit posting conflicts are shown for explicit confirmation and retried
+only with `confirmBudgetExceeded: true`. Reversal results display the original
+and reversal voucher/status values returned by the API. Journal details can be
+shared as text, and list CSV export remains available.
+
+The documented journal-list contract supports only `sourceType` and `branchId`
+and returns at most 500 records. Mobile search (including voucher, branch,
+description, and line-account text), status, branch, and date-range filters are
+applied locally. Results are paginated 15 per page, and CSV sharing exports all
+filtered rows rather than only the current page. Do not send unsupported
+search, status, date-range, or pagination parameters to the API.
+
+The checked-out Cocoper backend worktree does not contain the Finance
+router/controller/schema implementation. Finance client behavior is aligned to
+the supplied `/api/finance` contract but cannot be independently verified
+against backend source in this workspace.
+
+The inspected Cocoper web source contains a Cash & Bank Expenses page, but no
+Journal Entries or Petty Cash pages and no `/finance/journals`,
+`/finance/accounts`, or `/finance/bank-accounts` routes. The mobile finance
+screens follow the documented Finance contract above; their end-to-end API
+behavior requires a server that implements that contract and was not verified
+against the checked-in web backend. Cash & Bank Expenses is not a substitute
+for double-entry Petty Cash.
 
 Purchase Order to Sales Order conversion uses the authenticated `POST
 /sales-orders` route and its source relationship, duplicate handling, and

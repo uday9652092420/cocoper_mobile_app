@@ -48,6 +48,92 @@ void main() {
     expect(entries.single.debit, 250);
   });
 
+  test('returns the server-generated voucher after journal creation', () async {
+    Map<String, dynamic>? submitted;
+    var requestedEndpoint = '';
+    final service = FinanceJournalService(
+      post: (endpoint, body) async {
+        requestedEndpoint = endpoint;
+        submitted = Map<String, dynamic>.from(body as Map);
+        return _response(
+          endpoint,
+          {
+            'success': true,
+            'data': {
+              'id': 'journal-1',
+              'voucherNumber': 'JV-000001',
+            },
+          },
+          status: 201,
+        );
+      },
+    );
+
+    final created = await service.createJournal(
+      {
+        'date': '2026-11-27',
+        'lines': const <dynamic>[],
+      },
+      journalType: 'petty-cash',
+    );
+
+    expect(created.voucherNumber, 'JV-000001');
+    expect(requestedEndpoint, EndPoints.financeJournals);
+    expect(submitted?['journalType'], 'petty-cash');
+    expect(submitted?.containsKey('voucherNumber'), isFalse);
+  });
+
+  test('only sends budget override after explicit confirmation', () async {
+    final bodies = <dynamic>[];
+    final service = FinanceJournalService(
+      post: (endpoint, body) async {
+        bodies.add(body);
+        return _response(
+          endpoint,
+          <String, dynamic>{'success': true, 'data': <String, dynamic>{}},
+        );
+      },
+    );
+
+    await service.postJournal('journal-1');
+    await service.postJournal('journal-1', confirmBudgetExceeded: true);
+
+    expect(bodies, [
+      null,
+      {'confirmBudgetExceeded': true}
+    ]);
+  });
+
+  test('reverse accepts an optional date and returns reversal details',
+      () async {
+    final bodies = <dynamic>[];
+    final service = FinanceJournalService(
+      post: (endpoint, body) async {
+        bodies.add(body);
+        return _response(endpoint, {
+          'success': true,
+          'data': {
+            'original': {'voucherNumber': 'JV-000001', 'status': 'Reversed'},
+            'reversal': {'voucherNumber': 'JV-000002', 'status': 'Posted'},
+          },
+        });
+      },
+    );
+
+    final defaultDateResult = await service.reverseJournal('journal-1');
+    final datedResult = await service.reverseJournal(
+      'journal-1',
+      date: '2026-11-27',
+    );
+
+    expect(bodies, [
+      null,
+      {'date': '2026-11-27'}
+    ]);
+    expect(defaultDateResult['reversal']['voucherNumber'], 'JV-000002');
+    expect(datedResult['original']['status'], 'Reversed');
+  });
+
   test('decodes journal detail lines and account options', () async {
     final service = FinanceJournalService(
       get: (endpoint, {queryParameters}) async {
@@ -126,6 +212,32 @@ void main() {
       isFalse,
     );
     expect(accounts.single.label, 'EX7000 · Office Expense');
+  });
+
+  test('loads tax category options from the finance tax categories endpoint',
+      () async {
+    String? requestedEndpoint;
+    final service = FinanceJournalService(
+      get: (endpoint, {queryParameters}) async {
+        requestedEndpoint = endpoint;
+        return _response(endpoint, {
+          'success': true,
+          'data': [
+            {
+              'id': 'tax-18',
+              'code': 'GST18',
+              'name': 'GST 18%',
+            },
+          ],
+        });
+      },
+    );
+
+    final categories = await service.fetchTaxCategories();
+
+    expect(requestedEndpoint, EndPoints.financeTaxCategories);
+    expect(categories.single.id, 'tax-18');
+    expect(categories.single.label, 'GST18 · GST 18%');
   });
 
   test('loads cash account mappings from the finance bank accounts endpoint',
@@ -232,12 +344,22 @@ void main() {
       'account_code': 'AS1000',
       'account_name': 'Cash',
       'branch_id': 'branch-1',
+      'cost_center': 'Operations',
       'debit': '250.0000',
       'credit': '0.0000',
+      'tax_category_id': 'tax-1',
+      'taxable_amount': '200.0000',
+      'tax_amount': '10.0000',
     });
 
     expect(line.accountId, 'account-1');
     expect(line.accountName, 'Cash');
     expect(line.branchId, 'branch-1');
+    expect(line.costCenter, 'Operations');
+    expect(line.taxCategoryId, 'tax-1');
+    expect(line.toRequestJson('branch-1'),
+        containsPair('costCenter', 'Operations'));
+    expect(
+        line.toRequestJson('branch-1'), containsPair('taxAmount', '10.0000'));
   });
 }

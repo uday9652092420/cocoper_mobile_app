@@ -866,6 +866,7 @@ void main() {
         'role': 'Worker',
         'permissions': [
           'finance-transactions.read',
+          'finance-transactions.create',
           'finance-transactions.post',
         ],
       },
@@ -881,8 +882,35 @@ void main() {
     final result = MobileAppPermissions.reconcile(login, bootstrap);
 
     expect(result.permissions?.hasFinancePermission('read'), isTrue);
+    expect(result.permissions?.hasFinancePermission('create'), isTrue);
     expect(result.permissions?.hasFinancePermission('post'), isTrue);
     expect(result.permissions?.hasFinancePermission('delete'), isFalse);
+  });
+
+  test('fresh bootstrap permissions replace stale login permissions', () {
+    final login = MobileAppPermissions.fromLoginResponse({
+      'user': {
+        'mobile_app_login': true,
+        'mobile_app_labour_attendance': false,
+        'role': 'Worker',
+        'permissions': ['finance-transactions.read'],
+      },
+    });
+    final bootstrap = MobileAppPermissions.fromBootstrapResponse({
+      'user': {
+        'mobile_app_login': true,
+        'mobile_app_labour_attendance': false,
+        'role': 'Worker',
+        'permissions': [
+          'finance-transactions.read',
+          'finance-transactions.create',
+        ],
+      },
+    });
+
+    final result = MobileAppPermissions.reconcile(login, bootstrap);
+
+    expect(result.permissions?.hasFinancePermission('create'), isTrue);
   });
 
   test('finance journal actions are gated by status and exact permissions', () {

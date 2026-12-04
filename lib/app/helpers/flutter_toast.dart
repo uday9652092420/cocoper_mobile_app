@@ -38,7 +38,7 @@ Future<dynamic> loadingPopUp(bool show) {
           alignment: FractionalOffset.center,
           height: 60,
           padding: const EdgeInsets.all(8),
-          child: CircularProgressIndicator(
+          child: const CircularProgressIndicator(
             color: Constants.primaryColor,
           ),
         ),

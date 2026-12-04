@@ -130,13 +130,17 @@ class _ViewSupplierPaymentViewState extends State<ViewSupplierPaymentView> {
                     _row('Payment Number', payment.paymentNumber),
                     _row('Date', _displayDate(payment.date)),
                     _row(
-                        'Supplier',
-                        payment.supplierName.isEmpty
-                            ? payment.supplierId
-                            : payment.supplierName),
+                        'Party',
+                        '${payment.partyType} · '
+                            '${_controller.partyName(payment)}'),
                     _row('Invoice Mode', payment.invoiceMode),
                     if (payment.invoiceMode == 'Invoice by Invoice')
-                      _row('Purchase Invoice', _invoiceLabel(payment)),
+                      _row(
+                        payment.partyType == 'Customer'
+                            ? 'Customer Invoice'
+                            : 'Purchase Invoice',
+                        _invoiceLabel(payment),
+                      ),
                     _row('Payment Mode', payment.paymentMode),
                     _row('Amount', '₹${_formatAmount(payment.amount)}'),
                     _row('Status', payment.approved ? 'Approved' : 'Draft'),
@@ -271,6 +275,15 @@ class _ViewSupplierPaymentViewState extends State<ViewSupplierPaymentView> {
   }
 
   String _invoiceLabel(SupplierPayment payment) {
+    if (payment.partyType == 'Customer') {
+      for (final invoice in _controller.customerInvoices) {
+        if (invoice.id == payment.customerInvoiceId ||
+            invoice.number == payment.customerInvoiceId) {
+          return invoice.number;
+        }
+      }
+      return payment.customerInvoiceId;
+    }
     for (final invoice in _controller.purchaseInvoices) {
       if (invoice.id == payment.purchaseInvoiceId &&
           invoice.invoiceNumber.isNotEmpty) {

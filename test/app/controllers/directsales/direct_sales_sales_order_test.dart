@@ -35,6 +35,22 @@ void main() {
       expect(sale.salesOrderNo, 'SO-14');
     });
 
+    test('parses loading charge settings and defaults legacy records to true',
+        () {
+      final sale = DirectSale.fromJson({
+        'charges': {'loadingCharges': 12.5},
+        'applyLoadingChargesToCustomer': false,
+      });
+      final legacySale = DirectSale.fromJson({
+        'charges': {'loadingCharges': 7},
+      });
+
+      expect(sale.loadingCharges, 12.5);
+      expect(sale.applyLoadingChargesToCustomer, isFalse);
+      expect(legacySale.loadingCharges, 7);
+      expect(legacySale.applyLoadingChargesToCustomer, isTrue);
+    });
+
     test('does not request orders before a customer is selected', () {
       var requests = 0;
       final controller = _TestDirectSalesController(
@@ -325,7 +341,8 @@ void main() {
         ],
         gunnyBags: const [],
         additionalCharges: 0,
-        loadingCharges: 0,
+        loadingCharges: 15,
+        applyLoadingChargesToCustomer: false,
         salesOrderNo: 'SO-A1',
       );
 
@@ -333,6 +350,12 @@ void main() {
       expect(submittedBody?['salesOrderNo'], 'SO-A1');
       expect(submittedBody?['customerId'], 'customer-a');
       expect(submittedBody?['branchId'], 'branch-1');
+      expect(submittedBody?['invoiceTotal'], 20);
+      expect(submittedBody?['applyLoadingChargesToCustomer'], isFalse);
+      expect(
+        (submittedBody?['charges'] as Map)['loadingCharges'],
+        15,
+      );
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(toastChannel, null);
     });
@@ -380,6 +403,7 @@ void main() {
         ],
         additionalCharges: 4,
         loadingCharges: 6,
+        applyLoadingChargesToCustomer: false,
         salesOrderNo: 'SO-12',
       );
 
@@ -390,7 +414,12 @@ void main() {
       expect(submittedBody?['customerId'], 'customer-a');
       expect(submittedBody?['branchId'], 'branch-1');
       expect(submittedBody?['invoiceDate'], '2026-11-02');
-      expect(submittedBody?['invoiceTotal'], 80);
+      expect(submittedBody?['invoiceTotal'], 74);
+      expect(submittedBody?['applyLoadingChargesToCustomer'], isFalse);
+      expect(
+        (submittedBody?['charges'] as Map)['loadingCharges'],
+        6,
+      );
       expect(submittedBody?['lines'], hasLength(1));
       expect(submittedBody?['gunnyBags'], hasLength(1));
       expect(submittedBody?.containsKey('approved'), isFalse);

@@ -7,6 +7,7 @@ import '../../helpers/flutter_toast.dart';
 import '../../helpers/shared_preferences.dart';
 import '../../models/customer_receipt.dart';
 import '../../models/lookup_option.dart';
+import '../../models/purchase_invoice.dart';
 import '../../services/api_service.dart';
 import '../../services/endpoints.dart';
 
@@ -15,6 +16,8 @@ const _maxReceiptRequestBytes = 15 * 1024 * 1024;
 class CustomerReceiptController extends GetxController {
   final receipts = <CustomerReceipt>[].obs;
   final customers = <LookupOption>[].obs;
+  final suppliers = <LookupOption>[].obs;
+  final supplierInvoices = <PurchaseInvoice>[].obs;
   final approvedInvoices = <CustomerReceiptInvoice>[].obs;
   final searchQuery = ''.obs;
   final isLoadingList = false.obs;
@@ -36,6 +39,7 @@ class CustomerReceiptController extends GetxController {
             _message(response?.data, 'Unable to load customers.');
         return;
       }
+
       customers.assignAll(
         rows
             .map(LookupOption.fromDynamic)
@@ -47,13 +51,58 @@ class CustomerReceiptController extends GetxController {
     }
   }
 
+  Future<void> loadSuppliers() async {
+    try {
+      final response = await ApiService.get(EndPoints.suppliers);
+      final rows = _extractList(response?.data);
+      if (response?.statusCode != 200 || rows == null) {
+        lookupError.value =
+            _message(response?.data, 'Unable to load suppliers.');
+        return;
+      }
+      suppliers.assignAll(
+        rows
+            .map(LookupOption.fromDynamic)
+            .where((option) => option.id.isNotEmpty),
+      );
+      lookupError.value = '';
+    } catch (error) {
+      lookupError.value = 'Unable to load suppliers: $error';
+    }
+  }
+
+  Future<void> loadSupplierInvoices() async {
+    try {
+      final response = await ApiService.get(EndPoints.purchaseInvoices);
+      final rows = _extractList(response?.data);
+      if (response?.statusCode != 200 || rows == null) {
+        lookupError.value =
+            _message(response?.data, 'Unable to load supplier invoices.');
+        return;
+      }
+      supplierInvoices.assignAll(
+        rows
+            .whereType<Map<dynamic, dynamic>>()
+            .map((row) => PurchaseInvoice.fromJson(
+                  Map<String, dynamic>.from(row),
+                ))
+            .where((invoice) =>
+                invoice.id.isNotEmpty &&
+                invoice.status.trim().toLowerCase() == 'approved'),
+      );
+      lookupError.value = '';
+    } catch (error) {
+      lookupError.value = 'Unable to load supplier invoices: $error';
+    }
+  }
+
   List<CustomerReceipt> get filteredReceipts {
     final query = searchQuery.value.trim().toLowerCase();
     if (query.isEmpty) return receipts.toList();
     return receipts.where((receipt) {
-      final customer = customerName(receipt.customerId).toLowerCase();
+      final party = partyName(receipt).toLowerCase();
       return receipt.receiptNumber.toLowerCase().contains(query) ||
-          customer.contains(query) ||
+          party.contains(query) ||
           receipt.invoiceNumber.toLowerCase().contains(query) ||
           receipt.remarks.toLowerCase().contains(query);
     }).toList();
@@ -64,6 +113,17 @@ class CustomerReceiptController extends GetxController {
       if (customer.id == id) return customer.label;
     }
     return id;
+  }
+
+  String partyName(CustomerReceipt receipt) {
+    if (receipt.partyType == 'Supplier') {
+      if (receipt.supplierName.isNotEmpty) return receipt.supplierName;
+      for (final supplier in suppliers) {
+        if (supplier.id == receipt.supplierId) return supplier.label;
+      }
+      return receipt.supplierId;
+    }
+    return customerName(receipt.customerId);
   }
 
   Future<void> loadCustomerReceipts() {
@@ -82,8 +142,10 @@ class CustomerReceiptController extends GetxController {
     listError.value = '';
     try {
       final response = await ApiService.get(EndPoints.customerReceipts);
-      final rows = _extractList(response?.data);
-      if (response?.statusCode != 200 || rows == null) {
+      final customerRows = _extractList(response?.data);
+      final supplierResponse = await ApiService.get(EndPoints.supplierReceipts);
+      final supplierRows = _extractList(supplierResponse?.data);
+      if (response?.statusCode != 200 || customerRows == null) {
         hasListError.value = true;
         listError.value = _message(
           response?.data,
@@ -91,13 +153,60 @@ class CustomerReceiptController extends GetxController {
         );
         return;
       }
-      receipts.assignAll(
-        rows
+      final combined = <CustomerReceipt>[
+        ...customerRows
             .whereType<Map<dynamic, dynamic>>()
             .map((row) => CustomerReceipt.fromJson(
                   Map<String, dynamic>.from(row),
-                )),
-      );
+                ))
+            .map((receipt) => receipt.partyType.isEmpty
+                ? CustomerReceipt(
+                    id: receipt.id,
+                    receiptNumber: receipt.receiptNumber,
+                    date: receipt.date,
+                    partyType: 'Customer',
+                    customerId: receipt.customerId,
+                    invoiceMode: receipt.invoiceMode,
+                    invoiceNumber: receipt.invoiceNumber,
+                    paymentMode: receipt.paymentMode,
+                    remarks: receipt.remarks,
+                    status: receipt.status,
+                    amount: receipt.amount,
+                    attachmentNamesJson: receipt.attachmentNamesJson,
+                    attachmentFilesJson: receipt.attachmentFilesJson,
+                    hasAttachmentFields: receipt.hasAttachmentFields,
+                  )
+                : receipt),
+      ];
+      if (supplierResponse?.statusCode == 200 && supplierRows != null) {
+        combined.addAll(
+          supplierRows
+              .whereType<Map<dynamic, dynamic>>()
+              .map((row) => CustomerReceipt.fromJson(
+                    Map<String, dynamic>.from(row),
+                  ))
+              .map((receipt) => receipt.partyType == 'Supplier'
+                  ? receipt
+                  : CustomerReceipt(
+                      id: receipt.id,
+                      receiptNumber: receipt.receiptNumber,
+                      date: receipt.date,
+                      partyType: 'Supplier',
+                      supplierId: receipt.supplierId,
+                      supplierName: receipt.supplierName,
+                      invoiceMode: receipt.invoiceMode,
+                      invoiceNumber: receipt.invoiceNumber,
+                      paymentMode: receipt.paymentMode,
+                      remarks: receipt.remarks,
+                      status: receipt.status,
+                      amount: receipt.amount,
+                      attachmentNamesJson: receipt.attachmentNamesJson,
+                      attachmentFilesJson: receipt.attachmentFilesJson,
+                      hasAttachmentFields: receipt.hasAttachmentFields,
+                    )),
+        );
+      }
+      receipts.assignAll(combined);
       _hasLoadedReceipts = true;
     } catch (error) {
       hasListError.value = true;
@@ -113,6 +222,8 @@ class CustomerReceiptController extends GetxController {
     lookupError.value = '';
     try {
       await loadCustomers();
+      await loadSuppliers();
+      await loadSupplierInvoices();
       if (lookupError.value.isNotEmpty) return;
 
       final salesResponse = await ApiService.get(EndPoints.directSales);
@@ -183,6 +294,7 @@ class CustomerReceiptController extends GetxController {
         );
         return null;
       }
+
       final number = parseReceiptNumberResponse(response?.data);
       if (number != null) return number;
       if (response?.data is Map && response?.data['success'] == false) {
@@ -193,6 +305,26 @@ class CustomerReceiptController extends GetxController {
       }
     } catch (error) {
       errorToast('Unable to generate receipt number: $error');
+    }
+    return null;
+  }
+
+  Future<String?> generateSupplierReceiptNumber() async {
+    try {
+      final response =
+          await ApiService.get(EndPoints.nextSupplierReceiptNumber);
+      if (response?.statusCode != 200) {
+        errorToast(_message(
+          response?.data,
+          'Unable to generate supplier receipt number.',
+        ));
+        return null;
+      }
+      final number = parseReceiptNumberResponse(response?.data);
+      if (number != null) return number;
+      errorToast('Unable to read the allocated supplier receipt number.');
+    } catch (error) {
+      errorToast('Unable to generate supplier receipt number: $error');
     }
     return null;
   }
@@ -210,13 +342,22 @@ class CustomerReceiptController extends GetxController {
   }
 
   Future<CustomerReceipt?> fetchReceipt(String id) async {
+    return fetchPartyReceipt(id, partyType: 'Customer');
+  }
+
+  Future<CustomerReceipt?> fetchPartyReceipt(
+    String id, {
+    required String partyType,
+  }) async {
     receiptLoadError.value = '';
     if (id.trim().isEmpty) {
       receiptLoadError.value = 'The receipt ID is missing.';
       return null;
     }
     try {
-      final response = await getCustomerReceiptRequest(id);
+      final response = partyType == 'Supplier'
+          ? await ApiService.get('${EndPoints.supplierReceipts}/$id')
+          : await getCustomerReceiptRequest(id);
       if (response == null) {
         receiptLoadError.value =
             'Unable to connect while loading this receipt. Check your '
@@ -358,7 +499,12 @@ class CustomerReceiptController extends GetxController {
           );
           return false;
         }
-        latest = await fetchReceipt(receipt.id);
+        latest = receipt.partyType == 'Supplier'
+            ? await fetchPartyReceipt(
+                receipt.id,
+                partyType: 'Supplier',
+              )
+            : await fetchReceipt(receipt.id);
         if (latest == null) {
           showReceiptSaveError(
             receiptLoadError.value.isNotEmpty
@@ -437,9 +583,16 @@ class CustomerReceiptController extends GetxController {
         );
         return false;
       }
-      final response = isEdit
-          ? await updateCustomerReceiptRequest(receipt.id, body)
-          : await createCustomerReceiptRequest(body);
+      final response = receipt.partyType == 'Supplier'
+          ? (isEdit
+              ? await ApiService.put(
+                  '${EndPoints.supplierReceipts}/${receipt.id}',
+                  body,
+                )
+              : await ApiService.post(EndPoints.supplierReceipts, body))
+          : (isEdit
+              ? await updateCustomerReceiptRequest(receipt.id, body)
+              : await createCustomerReceiptRequest(body));
       if (!_isSuccessful(response)) {
         showReceiptSaveError(_message(
           response?.data,
@@ -479,14 +632,23 @@ class CustomerReceiptController extends GetxController {
     }
     isSaving.value = true;
     try {
-      final latest = await fetchReceipt(receipt.id);
+      final latest = receipt.partyType == 'Supplier'
+          ? await fetchPartyReceipt(
+              receipt.id,
+              partyType: 'Supplier',
+            )
+          : await fetchReceipt(receipt.id);
       if (latest == null || latest.status.trim().toLowerCase() != 'draft') {
         errorToast('This receipt is no longer an editable Draft.');
         return false;
       }
-      final response = await ApiService.delete(
-        EndPoints.customerReceipt(receipt.id),
-      );
+      final response = receipt.partyType == 'Supplier'
+          ? await ApiService.delete(
+              '${EndPoints.supplierReceipts}/${receipt.id}',
+            )
+          : await ApiService.delete(
+              EndPoints.customerReceipt(receipt.id),
+            );
       if (!_isSuccessful(response)) {
         errorToast(
             _message(response?.data, 'Unable to delete customer receipt.'));
@@ -511,7 +673,12 @@ class CustomerReceiptController extends GetxController {
     }
     isSaving.value = true;
     try {
-      final latest = await fetchReceipt(receipt.id);
+      final latest = receipt.partyType == 'Supplier'
+          ? await fetchPartyReceipt(
+              receipt.id,
+              partyType: 'Supplier',
+            )
+          : await fetchReceipt(receipt.id);
       if (latest == null) {
         errorToast(
           hasListError.value
@@ -524,10 +691,15 @@ class CustomerReceiptController extends GetxController {
         errorToast('Only a Draft receipt can be approved.');
         return false;
       }
-      final response = await ApiService.post(
-        EndPoints.customerReceiptApproval(receipt.id),
-        null,
-      );
+      final response = receipt.partyType == 'Supplier'
+          ? await ApiService.post(
+              '${EndPoints.supplierReceipts}/${receipt.id}/approve',
+              null,
+            )
+          : await ApiService.post(
+              EndPoints.customerReceiptApproval(receipt.id),
+              null,
+            );
       if (!_isSuccessful(response)) {
         errorToast(
           _message(response?.data, 'Unable to approve customer receipt.'),
@@ -555,8 +727,16 @@ class CustomerReceiptController extends GetxController {
         date.toIso8601String().substring(0, 10) != receipt.date) {
       return 'Enter a valid receipt date.';
     }
-    if (receipt.customerId.trim().isEmpty) return 'Select a customer.';
-    if (!const {'Invoice by Invoice', 'Cumulative'}
+    if (!const {'Customer', 'Supplier'}.contains(receipt.partyType)) {
+      return 'Select a party type.';
+    }
+    if (receipt.partyType == 'Customer' && receipt.customerId.trim().isEmpty) {
+      return 'Select a customer.';
+    }
+    if (receipt.partyType == 'Supplier' && receipt.supplierId.trim().isEmpty) {
+      return 'Select a supplier.';
+    }
+    if (!const {'Invoice by Invoice', 'Cumulative', 'Advance'}
         .contains(receipt.invoiceMode)) {
       return 'Select an invoice mode.';
     }

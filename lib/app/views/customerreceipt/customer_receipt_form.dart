@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 
 import '../../controllers/customerreceipt/customer_receipt_controller.dart';
 import '../../models/customer_receipt.dart';
+import '../../models/purchase_invoice.dart';
 import 'customer_receipt_attachment_preview.dart';
 import '../../theme/app_theme.dart';
 
@@ -44,7 +45,9 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
   final _amount = TextEditingController();
   final _remarks = TextEditingController();
   final _invoiceNumber = TextEditingController();
+  String _partyType = 'Customer';
   String? _customerId;
+  String? _supplierId;
   String _invoiceMode = 'Invoice by Invoice';
   String _paymentMode = 'Cash';
   CustomerReceipt? _receipt;
@@ -87,7 +90,19 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
         });
         return;
       }
-      final receipt = await _controller.fetchReceipt(widget.receiptId);
+      final listedParty = _controller.receipts
+          .where((item) => item.id == widget.receiptId)
+          .map((item) => item.partyType)
+          .firstWhere(
+            (partyType) => partyType.isNotEmpty,
+            orElse: () => 'Customer',
+          );
+      final receipt = listedParty == 'Supplier'
+          ? await _controller.fetchPartyReceipt(
+              widget.receiptId,
+              partyType: 'Supplier',
+            )
+          : await _controller.fetchReceipt(widget.receiptId);
       if (!mounted) return;
       if (receipt == null) {
         setState(() {
@@ -144,7 +159,9 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
           : receipt.amount.toString();
       _remarks.text = receipt.remarks;
       _invoiceNumber.text = receipt.invoiceNumber;
-      _customerId = receipt.customerId;
+      _partyType = receipt.partyType.isEmpty ? 'Customer' : receipt.partyType;
+      _customerId = receipt.customerId.isEmpty ? null : receipt.customerId;
+      _supplierId = receipt.supplierId.isEmpty ? null : receipt.supplierId;
       _invoiceMode = receipt.invoiceMode;
       _paymentMode = receipt.paymentMode;
     } else {
@@ -157,7 +174,9 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
     }
     if (mounted) {
       setState(() => _loading = false);
-      if (_invoiceMode == 'Cumulative') {
+      if (_invoiceMode == 'Cumulative' &&
+          _partyType == 'Customer' &&
+          _customerId != null) {
         unawaited(_loadCumulativeBalance(_customerId!));
       }
     }
@@ -179,7 +198,9 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
       _isGeneratingNumber = true;
       _numberError = null;
     });
-    final number = await _controller.generateReceiptNumber();
+    final number = _partyType == 'Supplier'
+        ? await _controller.generateSupplierReceiptNumber()
+        : await _controller.generateReceiptNumber();
     if (!mounted) return;
     setState(() {
       _isGeneratingNumber = false;
@@ -305,12 +326,18 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
                           ),
                         ),
                         const SizedBox(height: 14),
+                        _partyTypeField(),
+                        const SizedBox(height: 8),
                         _twoFields(
-                          _customerField(),
+                          _partyField(),
                           _dropdown(
                             'Invoice Mode',
                             _invoiceMode,
-                            const ['Invoice by Invoice', 'Cumulative'],
+                            const [
+                              'Invoice by Invoice',
+                              'Cumulative',
+                              'Advance',
+                            ],
                             (value) {
                               setState(() {
                                 _invoiceMode = value!;
@@ -409,6 +436,50 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
         ),
       );
 
+  Widget _partyTypeField() => RadioGroup<String>(
+        groupValue: _partyType,
+        onChanged: (value) {
+          if (!_isReadOnly && value != null && value.isNotEmpty) {
+            _onPartyTypeChanged(value);
+          }
+        },
+        child: Row(
+          children: [
+            _partyRadio('Customer'),
+            const SizedBox(width: 20),
+            _partyRadio('Supplier'),
+          ],
+        ),
+      );
+
+  Widget _partyRadio(String value) => InkWell(
+        onTap: _isReadOnly ? null : () => _onPartyTypeChanged(value),
+        borderRadius: BorderRadius.circular(8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Radio<String>(value: value, activeColor: _kGreen),
+            Text(value, style: const TextStyle(color: _kInk)),
+          ],
+        ),
+      );
+
+  void _onPartyTypeChanged(String partyType) {
+    if (partyType == _partyType) return;
+    setState(() {
+      _partyType = partyType;
+      _customerId = null;
+      _supplierId = null;
+      _invoiceNumber.clear();
+      _amount.clear();
+      _clearCumulativeBalance();
+    });
+    unawaited(_generateReceiptNumber());
+  }
+
+  Widget _partyField() =>
+      _partyType == 'Supplier' ? _supplierField() : _customerField();
+
   Widget _customerField() => DropdownButtonFormField<String>(
         initialValue: _customerId,
         isExpanded: true,
@@ -426,6 +497,34 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
             : _onCustomerChanged,
         validator: (value) =>
             (value?.isNotEmpty ?? false) ? null : 'Select a customer.',
+      );
+
+  Widget _supplierField() => DropdownButtonFormField<String>(
+        key: const ValueKey('customer-receipt-supplier'),
+        initialValue: _supplierId,
+        isExpanded: true,
+        decoration: _decoration('Supplier'),
+        hint: const Text('Select supplier'),
+        items: [
+          for (final supplier in _controller.suppliers)
+            DropdownMenuItem(
+              value: supplier.id,
+              child: Text(supplier.label, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: _isReadOnly
+            ? null
+            : (supplierId) => setState(() {
+                  _supplierId = supplierId;
+                  _invoiceNumber.clear();
+                  _amount.clear();
+                }),
+        validator: (value) =>
+            _partyType == 'Supplier' && (value?.isNotEmpty ?? false)
+                ? null
+                : _partyType == 'Supplier'
+                    ? 'Select a supplier.'
+                    : null,
       );
 
   Widget _receiptNumberField() => Column(
@@ -505,6 +604,13 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
   String? get _excludedReceiptId {
     if (!widget.isEdit || _receipt?.customerId != _customerId) return null;
     return _receipt?.id;
+  }
+
+  String get _supplierName {
+    for (final supplier in _controller.suppliers) {
+      if (supplier.id == _supplierId) return supplier.label;
+    }
+    return _receipt?.supplierName ?? '';
   }
 
   Future<void> _loadCumulativeBalance(String customerId) async {
@@ -608,6 +714,7 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
   }
 
   Widget _invoiceField() {
+    if (_partyType == 'Supplier') return _supplierInvoiceField();
     final invoices = _controller.invoicesForCustomer(
       _customerId ?? '',
       excludingReceiptId: widget.isEdit ? _receipt?.id : null,
@@ -668,6 +775,54 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
         }
         return null;
       },
+    );
+  }
+
+  Widget _supplierInvoiceField() {
+    final invoices = _controller.supplierInvoices
+        .where((invoice) =>
+            invoice.supplierId == _supplierId && invoice.outstandingAmount > 0)
+        .toList(growable: false);
+    final selectedAvailable = _invoiceNumber.text.isNotEmpty &&
+        invoices.any((invoice) => invoice.invoiceNumber == _invoiceNumber.text);
+    return DropdownButtonFormField<String>(
+      key: ValueKey('supplier-receipt-invoice-$_supplierId'),
+      initialValue: selectedAvailable ? _invoiceNumber.text : null,
+      isExpanded: true,
+      decoration: _decoration('Supplier Invoice'),
+      hint: Text(
+        _supplierId == null
+            ? 'Select a supplier first'
+            : 'Select supplier invoice',
+      ),
+      items: [
+        for (final invoice in invoices)
+          DropdownMenuItem(
+            value: invoice.invoiceNumber,
+            child: Text(
+              '${invoice.invoiceNumber} · Outstanding '
+              '₹${_formatAmount(invoice.outstandingAmount)}',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+      onChanged: _isReadOnly
+          ? null
+          : (value) => setState(() {
+                _invoiceNumber.text = value ?? '';
+                PurchaseInvoice? invoice;
+                for (final item in invoices) {
+                  if (item.invoiceNumber == value) {
+                    invoice = item;
+                    break;
+                  }
+                }
+                _amount.text = invoice == null
+                    ? ''
+                    : _wholeRupeeAmount(invoice.outstandingAmount);
+              }),
+      validator: (value) =>
+          value == null || value.isEmpty ? 'Select a supplier invoice.' : null,
     );
   }
 
@@ -1257,7 +1412,10 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
       id: _receipt?.id ?? '',
       receiptNumber: _number.text.trim(),
       date: DateFormat('yyyy-MM-dd').format(date),
+      partyType: _partyType,
       customerId: _customerId ?? '',
+      supplierId: _partyType == 'Supplier' ? (_supplierId ?? '') : '',
+      supplierName: _supplierName,
       invoiceMode: _invoiceMode,
       invoiceNumber: _invoiceMode == 'Invoice by Invoice'
           ? _invoiceNumber.text.trim()

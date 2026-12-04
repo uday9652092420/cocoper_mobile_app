@@ -29,6 +29,7 @@ class _StubPurchaseInvoiceController extends PurchaseInvoiceController {
   List<PurchaseOrder> purchaseOrdersForTest = const [];
   PurchaseInvoice? invoiceToApprove;
   int approvalCount = 0;
+  Map<String, bool>? submittedInventoryOptions;
 
   @override
   Future<void> loadLookups() async {
@@ -64,6 +65,37 @@ class _StubPurchaseInvoiceController extends PurchaseInvoiceController {
     ]);
     return true;
   }
+
+  @override
+  Future<bool> updatePurchaseInvoice({
+    required String id,
+    required String status,
+    required String invoiceNo,
+    required String supplierId,
+    required String branchId,
+    required String purchaseOrderId,
+    required String date,
+    required String mode,
+    required double loadingCost,
+    required double marketCess,
+    required double bagsAndSticks,
+    required double freight,
+    required bool applyLoadingCostInventory,
+    required bool applyMarketCessInventory,
+    required bool applyBagsAndSticksInventory,
+    required bool applyFreightInventory,
+    required double grandTotal,
+    required double outstandingAmount,
+    required List<PurchaseInvoiceLine> lines,
+  }) async {
+    submittedInventoryOptions = {
+      'applyLoadingCostInventory': applyLoadingCostInventory,
+      'applyMarketCessInventory': applyMarketCessInventory,
+      'applyBagsAndSticksInventory': applyBagsAndSticksInventory,
+      'applyFreightInventory': applyFreightInventory,
+    };
+    return true;
+  }
 }
 
 void main() {
@@ -85,6 +117,152 @@ void main() {
       'branch-1',
     );
     expect(find.text('First Branch'), findsOneWidget);
+    for (final key in _inventoryOptionKeys) {
+      expect(tester.widget<CheckboxListTile>(find.byKey(key)).value, isFalse);
+    }
+  });
+
+  test('legacy purchase invoices default inventory options to false', () {
+    final invoice = PurchaseInvoice.fromJson(const {});
+    expect(invoice.applyLoadingCostInventory, isFalse);
+    expect(invoice.applyMarketCessInventory, isFalse);
+    expect(invoice.applyBagsAndSticksInventory, isFalse);
+    expect(invoice.applyFreightInventory, isFalse);
+  });
+
+  test('purchase invoice parses saved inventory options from API fields', () {
+    final invoice = PurchaseInvoice.fromJson({
+      'applyLoadingCostInventory': true,
+      'applyMarketCessInventory': false,
+      'applyBagsAndSticksInventory': true,
+      'applyFreightInventory': true,
+    });
+
+    expect(invoice.applyLoadingCostInventory, isTrue);
+    expect(invoice.applyMarketCessInventory, isFalse);
+    expect(invoice.applyBagsAndSticksInventory, isTrue);
+    expect(invoice.applyFreightInventory, isTrue);
+  });
+
+  testWidgets(
+    'edit restores and saves inventory options without changing grand total',
+    (tester) async {
+      const invoice = PurchaseInvoice(
+        id: 'invoice-1',
+        invoiceNumber: 'RPI-19',
+        supplierId: 'supplier-1',
+        branchId: 'branch-1',
+        date: '02/11/2026',
+        status: 'Draft',
+        loadingCost: 10,
+        marketCess: 20,
+        bagsAndSticks: 30,
+        freight: 40,
+        applyLoadingCostInventory: true,
+        applyBagsAndSticksInventory: true,
+        lines: [
+          PurchaseInvoiceLine(
+            itemId: 'item-1',
+            itemName: 'Coconut',
+            quantityTons: 1,
+            pieces: 1,
+            purchaseCost: 100,
+            purchaseAmount: 100,
+          ),
+        ],
+      );
+      final controller = _StubPurchaseInvoiceController();
+      Get.put<PurchaseInvoiceController>(controller);
+
+      await tester.pumpWidget(
+        const GetMaterialApp(home: NewPurchaseInvoiceView(invoice: invoice)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('₹200/-'), findsNWidgets(2));
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.byKey(_inventoryOptionKeys[0]),
+            )
+            .value,
+        isTrue,
+      );
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.byKey(_inventoryOptionKeys[1]),
+            )
+            .value,
+        isFalse,
+      );
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.byKey(_inventoryOptionKeys[2]),
+            )
+            .value,
+        isTrue,
+      );
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.byKey(_inventoryOptionKeys[3]),
+            )
+            .value,
+        isFalse,
+      );
+
+      for (final key in _inventoryOptionKeys) {
+        final option = find.byKey(key);
+        await tester.ensureVisible(option);
+        await tester.pumpAndSettle();
+        await tester.tap(option);
+        await tester.pumpAndSettle();
+        expect(find.text('₹200/-'), findsNWidgets(2));
+      }
+
+      await tester.tap(find.text('Save Changes'));
+      await tester.pumpAndSettle();
+      expect(controller.submittedInventoryOptions, {
+        'applyLoadingCostInventory': false,
+        'applyMarketCessInventory': true,
+        'applyBagsAndSticksInventory': false,
+        'applyFreightInventory': true,
+      });
+    },
+  );
+
+  testWidgets('approved and posted purchase invoice options are disabled', (
+    tester,
+  ) async {
+    for (final status in ['Approved', 'Posted']) {
+      Get.reset();
+      Get.put<PurchaseInvoiceController>(_StubPurchaseInvoiceController());
+
+      await tester.pumpWidget(
+        GetMaterialApp(
+          home: NewPurchaseInvoiceView(
+            invoice: PurchaseInvoice(
+              id: 'invoice-1',
+              invoiceNumber: 'RPI-19',
+              supplierId: 'supplier-1',
+              branchId: 'branch-1',
+              status: status,
+              applyLoadingCostInventory: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      for (final key in _inventoryOptionKeys) {
+        expect(
+          tester.widget<CheckboxListTile>(find.byKey(key)).onChanged,
+          isNull,
+        );
+      }
+    }
   });
 
   testWidgets('edit invoice keeps its PO selected while lookups load', (
@@ -189,3 +367,10 @@ void main() {
     expect(find.text('RPI-19'), findsOneWidget);
   });
 }
+
+const _inventoryOptionKeys = [
+  ValueKey('purchase-apply-loading-cost-inventory'),
+  ValueKey('purchase-apply-market-cess-inventory'),
+  ValueKey('purchase-apply-bags-and-sticks-inventory'),
+  ValueKey('purchase-apply-freight-inventory'),
+];

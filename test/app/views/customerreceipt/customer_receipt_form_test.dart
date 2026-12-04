@@ -778,7 +778,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Attach File / Upload Attachment'));
+    final attachButton = find.text('Attach File / Upload Attachment');
+    await tester.ensureVisible(attachButton);
+    await tester.tap(attachButton);
     await tester.pumpAndSettle();
 
     expect(find.text('proof.pdf'), findsOneWidget);
@@ -821,13 +823,16 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Attach File / Upload Attachment'));
+    final attachButton = find.text('Attach File / Upload Attachment');
+    await tester.ensureVisible(attachButton);
+    await tester.tap(attachButton);
     await tester.pumpAndSettle();
     expect(find.textContaining('Unsupported file "notes.txt"'), findsOneWidget);
     expect(find.text('notes.txt'), findsNothing);
 
     shouldReturnUnsupported = false;
-    await tester.tap(find.text('Attach File / Upload Attachment'));
+    await tester.ensureVisible(attachButton);
+    await tester.tap(attachButton);
     await tester.pumpAndSettle();
     expect(find.textContaining('Unsupported file "notes.txt"'), findsNothing);
     expect(find.text('New Customer Receipt'), findsOneWidget);

@@ -45,7 +45,9 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
   final _date = TextEditingController();
   final _amount = TextEditingController();
   final _remarks = TextEditingController();
+  String _partyType = 'Supplier';
   String? _supplierId;
+  String? _customerId;
   String? _invoiceId;
   String _invoiceMode = 'Invoice by Invoice';
   String _paymentMode = 'Cash';
@@ -114,9 +116,16 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
           date == null ? payment.date : DateFormat('dd/MM/yyyy').format(date);
       _amount.text = _formatAmount(payment.amount);
       _remarks.text = payment.remarks;
-      _supplierId = payment.supplierId;
-      _invoiceId =
-          payment.purchaseInvoiceId.isEmpty ? null : payment.purchaseInvoiceId;
+      _partyType = payment.partyType;
+      _supplierId = payment.supplierId.isEmpty ? null : payment.supplierId;
+      _customerId = payment.customerId.isEmpty ? null : payment.customerId;
+      _invoiceId = payment.partyType == 'Customer'
+          ? (payment.customerInvoiceId.isEmpty
+              ? null
+              : payment.customerInvoiceId)
+          : (payment.purchaseInvoiceId.isEmpty
+              ? null
+              : payment.purchaseInvoiceId);
       _invoiceMode = payment.invoiceMode;
       _paymentMode = payment.paymentMode;
     } else {
@@ -133,7 +142,12 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
       }
     }
 
-    if (mounted) setState(() => _loading = false);
+    if (mounted) {
+      setState(() => _loading = false);
+      if (_invoiceMode == 'Cumulative' && _selectedPartyId != null) {
+        unawaited(_loadCumulativeBalance(_selectedPartyId!));
+      }
+    }
   }
 
   Future<void> _retry() async {
@@ -228,7 +242,9 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
                               ),
                             ),
                             const SizedBox(height: 14),
-                            _twoFields(_supplierField(), _invoiceModeField()),
+                            _partyTypeField(),
+                            const SizedBox(height: 8),
+                            _twoFields(_partyField(), _invoiceModeField()),
                             const SizedBox(height: 14),
                             if (_invoiceMode == 'Invoice by Invoice') ...[
                               _invoiceField(),
@@ -261,6 +277,43 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
         ),
       );
 
+  Widget _partyTypeField() => RadioGroup<String>(
+        groupValue: _partyType,
+        onChanged: (selected) {
+          if (widget.isEdit && _existingPayment?.approved == true) return;
+          if (selected != null && selected.isNotEmpty) {
+            _onPartyTypeChanged(selected);
+          }
+        },
+        child: Row(
+          children: [
+            _partyRadio('Supplier'),
+            const SizedBox(width: 20),
+            _partyRadio('Customer'),
+          ],
+        ),
+      );
+
+  Widget _partyRadio(String value) => InkWell(
+        onTap: widget.isEdit && _existingPayment?.approved == true
+            ? null
+            : () => _onPartyTypeChanged(value),
+        borderRadius: BorderRadius.circular(8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Radio<String>(
+              value: value,
+              activeColor: _green,
+            ),
+            Text(value, style: const TextStyle(color: _ink)),
+          ],
+        ),
+      );
+
+  Widget _partyField() =>
+      _partyType == 'Customer' ? _customerField() : _supplierField();
+
   Widget _supplierField() {
     final suppliers = _controller.suppliers.toList();
     if (_supplierId != null &&
@@ -275,6 +328,7 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
       );
     }
     return DropdownButtonFormField<String>(
+      key: const ValueKey('supplier-payment-supplier'),
       initialValue: _supplierId,
       isExpanded: true,
       decoration: _decoration('Supplier'),
@@ -288,8 +342,59 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
       ],
       onChanged: _onSupplierChanged,
       validator: (value) =>
-          value == null || value.isEmpty ? 'Select a supplier.' : null,
+          _partyType == 'Supplier' && (value == null || value.isEmpty)
+              ? 'Select a supplier.'
+              : null,
     );
+  }
+
+  Widget _customerField() {
+    final customers = _controller.customers.toList();
+    if (_customerId != null &&
+        customers.every((customer) => customer.id != _customerId)) {
+      customers.add(
+        LookupOption(
+          id: _customerId!,
+          label: _existingPayment?.customerName.isNotEmpty == true
+              ? _existingPayment!.customerName
+              : _customerId!,
+        ),
+      );
+    }
+    return DropdownButtonFormField<String>(
+      key: const ValueKey('supplier-payment-customer'),
+      initialValue: _customerId,
+      isExpanded: true,
+      decoration: _decoration('Customer'),
+      hint: const Text('Select customer'),
+      items: [
+        for (final customer in customers)
+          DropdownMenuItem(
+            value: customer.id,
+            child: Text(customer.label, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: _onCustomerChanged,
+      validator: (value) =>
+          _partyType == 'Customer' && (value == null || value.isEmpty)
+              ? 'Select a customer.'
+              : null,
+    );
+  }
+
+  void _onPartyTypeChanged(String partyType) {
+    if (partyType == _partyType ||
+        (widget.isEdit && _existingPayment?.approved == true)) {
+      return;
+    }
+    setState(() {
+      _partyType = partyType;
+      _supplierId = null;
+      _customerId = null;
+      _invoiceId = null;
+      _amount.clear();
+      _clearCumulativeLookup();
+    });
   }
 
   Widget _invoiceModeField() => DropdownButtonFormField<String>(
@@ -302,17 +407,19 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
             child: Text('Invoice by Invoice'),
           ),
           DropdownMenuItem(value: 'Cumulative', child: Text('Cumulative')),
+          DropdownMenuItem(value: 'Advance', child: Text('Advance')),
         ],
         onChanged: (value) {
           if (value == null) return;
           setState(() {
             _invoiceMode = value;
-            if (value == 'Cumulative') _invoiceId = null;
+            if (value != 'Invoice by Invoice') _invoiceId = null;
             if (!widget.isEdit) _amount.clear();
             if (value != 'Cumulative') _clearCumulativeLookup();
           });
-          if (value == 'Cumulative' && _supplierId != null) {
-            _loadCumulativeBalance(_supplierId!);
+          final partyId = _selectedPartyId;
+          if (value == 'Cumulative' && partyId != null) {
+            _loadCumulativeBalance(partyId);
           }
         },
       );
@@ -329,6 +436,21 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
     }
   }
 
+  void _onCustomerChanged(String? customerId) {
+    setState(() {
+      _customerId = customerId;
+      _invoiceId = null;
+      if (!widget.isEdit) _amount.clear();
+      _clearCumulativeLookup();
+    });
+    if (_invoiceMode == 'Cumulative' && customerId != null) {
+      _loadCumulativeBalance(customerId);
+    }
+  }
+
+  String? get _selectedPartyId =>
+      _partyType == 'Customer' ? _customerId : _supplierId;
+
   void _clearCumulativeLookup() {
     _cumulativeRequest++;
     _cumulativeSummary = null;
@@ -336,7 +458,8 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
     _cumulativeError = null;
   }
 
-  Future<void> _loadCumulativeBalance(String supplierId) async {
+  Future<void> _loadCumulativeBalance(String partyId) async {
+    final partyType = _partyType;
     final request = ++_cumulativeRequest;
     setState(() {
       _cumulativeSummary = null;
@@ -344,11 +467,16 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
       _cumulativeError = null;
     });
     try {
-      final summary =
-          await _controller.fetchSupplierPaymentCumulative(supplierId);
+      final summary = partyType == 'Customer'
+          ? _controller.customerCumulative(
+              partyId,
+              editing: widget.isEdit ? _existingPayment : null,
+            )
+          : await _controller.fetchSupplierPaymentCumulative(partyId);
       if (!mounted ||
           request != _cumulativeRequest ||
-          supplierId != _supplierId ||
+          partyId != _selectedPartyId ||
+          partyType != _partyType ||
           _invoiceMode != 'Cumulative') {
         return;
       }
@@ -362,7 +490,8 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
     } catch (error) {
       if (!mounted ||
           request != _cumulativeRequest ||
-          supplierId != _supplierId ||
+          partyId != _selectedPartyId ||
+          partyType != _partyType ||
           _invoiceMode != 'Cumulative') {
         return;
       }
@@ -392,9 +521,9 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
         padding: const EdgeInsets.only(top: 8),
         child: _inlineError(
           _cumulativeError!,
-          onRetry: _supplierId == null
+          onRetry: _selectedPartyId == null
               ? null
-              : () => _loadCumulativeBalance(_supplierId!),
+              : () => _loadCumulativeBalance(_selectedPartyId!),
         ),
       );
     }
@@ -411,7 +540,9 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
   }
 
   Widget _invoiceField() {
-    final editing = _existingPayment;
+    if (_partyType == 'Customer') return _customerInvoiceField();
+    final editing =
+        _existingPayment?.partyType == 'Supplier' ? _existingPayment : null;
     final invoices = _controller.invoicesForSupplier(
       _supplierId ?? '',
       editing: editing,
@@ -419,9 +550,10 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
     final selectedAvailable = _invoiceId != null &&
         invoices.any((invoice) => invoice.id == _invoiceId);
     return DropdownButtonFormField<String>(
+      key: ValueKey('supplier-payment-purchase-invoice-$_supplierId'),
       initialValue: selectedAvailable ? _invoiceId : null,
       isExpanded: true,
-      decoration: _decoration('Purchase Invoice'),
+      decoration: _decoration('Purchase Invoice (optional)'),
       hint: Text(
         _supplierId == null ? 'Select a supplier first' : 'Select invoice',
       ),
@@ -452,8 +584,54 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
       onChanged: _supplierId == null
           ? null
           : (value) => setState(() => _invoiceId = value),
+      validator: (_) => null,
+    );
+  }
+
+  Widget _customerInvoiceField() {
+    final editing =
+        _existingPayment?.partyType == 'Customer' ? _existingPayment : null;
+    final invoices = _controller.invoicesForCustomer(
+      _customerId ?? '',
+      editing: editing,
+    );
+    final selectedAvailable = _invoiceId != null &&
+        invoices.any((invoice) => invoice.id == _invoiceId);
+    return DropdownButtonFormField<String>(
+      key: ValueKey('supplier-payment-customer-invoice-$_customerId'),
+      initialValue: selectedAvailable ? _invoiceId : null,
+      isExpanded: true,
+      decoration: _decoration('Customer Invoice'),
+      hint: Text(
+        _customerId == null ? 'Select a customer first' : 'Select invoice',
+      ),
+      items: [
+        for (final invoice in invoices)
+          DropdownMenuItem(
+            value: invoice.id,
+            child: Text(
+              '${invoice.number} · Outstanding ₹'
+              '${_formatAmount(_controller.outstandingForCustomerInvoice(
+                invoice,
+                editing: editing,
+              ))}',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        if (!selectedAvailable && _invoiceId != null)
+          DropdownMenuItem(
+            value: _invoiceId,
+            child: Text(
+              _customerInvoiceLabel(_invoiceId!),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+      onChanged: _customerId == null
+          ? null
+          : (value) => setState(() => _invoiceId = value),
       validator: (value) =>
-          value == null || value.isEmpty ? 'Select a purchase invoice.' : null,
+          value == null || value.isEmpty ? 'Select a customer invoice.' : null,
     );
   }
 
@@ -462,6 +640,13 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
       if (invoice.id == id) {
         return invoice.invoiceNumber.isEmpty ? id : invoice.invoiceNumber;
       }
+    }
+    return id;
+  }
+
+  String _customerInvoiceLabel(String id) {
+    for (final invoice in _controller.customerInvoices) {
+      if (invoice.id == id || invoice.number == id) return invoice.number;
     }
     return id;
   }
@@ -481,13 +666,23 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
       );
 
   Widget _amountField() {
-    final invoice = _selectedInvoice;
-    final available = invoice == null
-        ? null
-        : _controller.outstandingForInvoice(
-            invoice,
-            editing: _existingPayment,
-          );
+    final available = _partyType == 'Customer'
+        ? _selectedCustomerInvoice == null
+            ? null
+            : _controller.outstandingForCustomerInvoice(
+                _selectedCustomerInvoice!,
+                editing: _existingPayment?.partyType == 'Customer'
+                    ? _existingPayment
+                    : null,
+              )
+        : _selectedInvoice == null
+            ? null
+            : _controller.outstandingForInvoice(
+                _selectedInvoice!,
+                editing: _existingPayment?.partyType == 'Supplier'
+                    ? _existingPayment
+                    : null,
+              );
     return TextFormField(
       key: const ValueKey('supplier-payment-amount'),
       controller: _amount,
@@ -518,7 +713,16 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
   }
 
   PurchaseInvoice? get _selectedInvoice {
+    if (_partyType != 'Supplier') return null;
     for (final invoice in _controller.purchaseInvoices) {
+      if (invoice.id == _invoiceId) return invoice;
+    }
+    return null;
+  }
+
+  CustomerPaymentInvoice? get _selectedCustomerInvoice {
+    if (_partyType != 'Customer') return null;
+    for (final invoice in _controller.customerInvoices) {
       if (invoice.id == _invoiceId) return invoice;
     }
     return null;
@@ -930,14 +1134,25 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
     final payment = SupplierPayment(
       id: _existingPayment?.id ?? '',
       paymentNumber: _paymentNumber.text.trim(),
-      supplierId: _supplierId ?? '',
+      partyType: _partyType,
+      supplierId: _partyType == 'Supplier' ? (_supplierId ?? '') : '',
       supplierName: _supplierName,
+      customerId: _partyType == 'Customer' ? (_customerId ?? '') : '',
+      customerName: _customerName,
       date: DateFormat('yyyy-MM-dd').format(date),
       invoiceMode: _invoiceMode,
       paymentMode: _paymentMode,
       amount: double.parse(_amount.text.trim()),
       purchaseInvoiceId:
-          _invoiceMode == 'Invoice by Invoice' ? (_invoiceId ?? '') : '',
+          _partyType == 'Supplier' && _invoiceMode == 'Invoice by Invoice'
+              ? (_invoiceId ?? '')
+              : '',
+      customerInvoiceId:
+          _partyType == 'Customer' && _invoiceMode == 'Invoice by Invoice'
+              ? (_invoiceId ?? '')
+              : '',
+      bankAccountId: _existingPayment?.bankAccountId ?? '',
+      journalId: _existingPayment?.journalId ?? '',
       remarks: _remarks.text.trim(),
       attachmentNamesJson: _existingPayment?.attachmentNamesJson,
       attachmentFilesJson: _existingPayment?.attachmentFilesJson,
@@ -959,10 +1174,19 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
   }
 
   String get _supplierName {
+    if (_partyType != 'Supplier') return '';
     for (final supplier in _controller.suppliers) {
       if (supplier.id == _supplierId) return supplier.label;
     }
     return _existingPayment?.supplierName ?? '';
+  }
+
+  String get _customerName {
+    if (_partyType != 'Customer') return '';
+    for (final customer in _controller.customers) {
+      if (customer.id == _customerId) return customer.label;
+    }
+    return _existingPayment?.customerName ?? '';
   }
 
   Future<void> _pickDate() async {

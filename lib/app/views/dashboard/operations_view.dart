@@ -3,7 +3,6 @@ import 'package:get/get.dart';
 
 import '../../controllers/dashboard/dashboard_controller.dart';
 import '../../routes/app_routes.dart';
-import '../../services/mobile_app_permissions.dart';
 import '../../theme/app_theme.dart';
 
 const _kInk = AppColors.textDefaultLight;
@@ -88,7 +87,6 @@ class OperationsView extends GetView<DashboardController> {
       color: Color(0xFF0E8F86),
       tint: Color(0xFFE2F2F1),
       route: Routes.financeJournals,
-      permission: 'finance-transactions.read',
     ),
     _TransactionModule(
       title: 'Petty Cash',
@@ -99,25 +97,11 @@ class OperationsView extends GetView<DashboardController> {
       color: Color(0xFFD95C21),
       tint: Color(0xFFFBEBDD),
       route: Routes.pettyCash,
-      permission: 'finance-transactions.read',
     ),
   ];
 
-  bool _hasPermission(String permission) {
-    final permissions = MobileAppPermissions.current;
-    if (permissions == null) return false;
-    final action = permission.split('.').last;
-    return permissions.hasFinancePermission(action);
-  }
-
   @override
   Widget build(BuildContext context) {
-    final modules = _modules
-        .where(
-          (module) =>
-              module.permission == null || _hasPermission(module.permission!),
-        )
-        .toList(growable: false);
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: Container(
@@ -175,9 +159,9 @@ class OperationsView extends GetView<DashboardController> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                for (int i = 0; i < modules.length; i++) ...[
-                  _buildTile(modules[i]),
-                  if (i != modules.length - 1) const SizedBox(height: 10),
+                for (int i = 0; i < _modules.length; i++) ...[
+                  _buildTile(_modules[i]),
+                  if (i != _modules.length - 1) const SizedBox(height: 10),
                 ],
               ],
             ),
@@ -305,7 +289,6 @@ class _TransactionModule {
   final Color color;
   final Color tint;
   final String? route;
-  final String? permission;
 
   const _TransactionModule({
     required this.title,
@@ -316,7 +299,6 @@ class _TransactionModule {
     required this.color,
     required this.tint,
     this.route,
-    this.permission,
   });
 
   String get localizedTitle => titleKey?.tr ?? title;

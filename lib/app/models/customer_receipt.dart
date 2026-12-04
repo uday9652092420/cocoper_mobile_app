@@ -35,7 +35,10 @@ class CustomerReceipt {
   final String id;
   final String receiptNumber;
   final String date;
+  final String partyType;
   final String customerId;
+  final String supplierId;
+  final String supplierName;
   final String invoiceMode;
   final String invoiceNumber;
   final String paymentMode;
@@ -50,7 +53,10 @@ class CustomerReceipt {
     this.id = '',
     this.receiptNumber = '',
     this.date = '',
+    this.partyType = 'Customer',
     this.customerId = '',
+    this.supplierId = '',
+    this.supplierName = '',
     this.invoiceMode = '',
     this.invoiceNumber = '',
     this.paymentMode = '',
@@ -68,11 +74,19 @@ class CustomerReceipt {
   }) {
     final attachmentNames = json['attachment_names'] ?? json['attachmentNames'];
     final attachmentFiles = json['attachment_files'] ?? json['attachmentFiles'];
+    final supplierId = _string(json['supplier_id'] ?? json['supplierId']);
     return CustomerReceipt(
       id: _string(json['id'] ?? json['_id'] ?? fallbackId),
       receiptNumber: _string(json['receipt_no']),
       date: _string(json['receipt_date']),
+      partyType: _string(json['partyType'] ?? json['party_type']).isNotEmpty
+          ? _string(json['partyType'] ?? json['party_type'])
+          : supplierId.isNotEmpty
+              ? 'Supplier'
+              : 'Customer',
       customerId: _string(json['customer_id']),
+      supplierId: supplierId,
+      supplierName: _string(json['supplier_name'] ?? json['supplierName']),
       invoiceMode: _string(json['invoice_mode']),
       invoiceNumber: _string(json['invoice_no']),
       paymentMode: _string(json['payment_mode']),
@@ -95,7 +109,10 @@ class CustomerReceipt {
   }) =>
       <String, dynamic>{
         'receipt_no': receiptNumber,
-        'customer_id': customerId,
+        'partyType': partyType,
+        'party_type': partyType,
+        'customer_id': partyType == 'Customer' ? customerId : null,
+        if (partyType == 'Supplier') 'supplier_id': supplierId,
         'receipt_date': date,
         'invoice_mode': invoiceMode,
         'invoice_no': invoiceNumber.isEmpty ? null : invoiceNumber,

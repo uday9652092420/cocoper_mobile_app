@@ -137,6 +137,13 @@ class _SupplierPaymentFormRepository extends SupplierPaymentRepository {
       ];
 
   @override
+  Future<List<LookupOption>> fetchCustomers() async => const [];
+
+  @override
+  Future<List<CustomerPaymentInvoice>> fetchCustomerInvoices() async =>
+      const [];
+
+  @override
   Future<String> fetchNextPaymentNumber() async => 'SP-13';
 
   @override

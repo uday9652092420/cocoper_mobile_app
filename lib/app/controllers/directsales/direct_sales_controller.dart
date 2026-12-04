@@ -140,11 +140,12 @@ class DirectSalesController extends GetxController {
     required double gunnyBagAmount,
     required double additionalCharges,
     required double loadingCharges,
+    bool applyLoadingChargesToCustomer = true,
   }) {
     final total = _finiteOrZero(salesAmount) +
         _finiteOrZero(gunnyBagAmount) +
         _finiteOrZero(additionalCharges) +
-        _finiteOrZero(loadingCharges);
+        (applyLoadingChargesToCustomer ? _finiteOrZero(loadingCharges) : 0);
     return SalesOrderController.roundValue(total, 2);
   }
 
@@ -509,6 +510,7 @@ class DirectSalesController extends GetxController {
     required List<DirectSaleGunnyBag> gunnyBags,
     required double additionalCharges,
     required double loadingCharges,
+    bool applyLoadingChargesToCustomer = true,
     String salesOrderNo = '',
   }) async {
     if (isSaving.value) return false;
@@ -549,8 +551,10 @@ class DirectSalesController extends GetxController {
           gunnyBagAmount: bagTotal,
           additionalCharges: additionalCharges,
           loadingCharges: loadingCharges,
+          applyLoadingChargesToCustomer: applyLoadingChargesToCustomer,
         ),
-        'charges': <dynamic>[],
+        'charges': <String, dynamic>{'loadingCharges': loadingCharges},
+        'applyLoadingChargesToCustomer': applyLoadingChargesToCustomer,
         'lines': lines.map((line) => line.toJson()).toList(),
         'gunnyBags': gunnyBags.map((bag) => bag.toJson()).toList(),
       };
@@ -590,6 +594,7 @@ class DirectSalesController extends GetxController {
     required List<DirectSaleGunnyBag> gunnyBags,
     required double additionalCharges,
     required double loadingCharges,
+    bool applyLoadingChargesToCustomer = true,
     String salesOrderNo = '',
   }) async {
     if (isSaving.value || sale.id.trim().isEmpty || sale.approved != false) {
@@ -629,8 +634,10 @@ class DirectSalesController extends GetxController {
           gunnyBagAmount: bagTotal,
           additionalCharges: additionalCharges,
           loadingCharges: loadingCharges,
+          applyLoadingChargesToCustomer: applyLoadingChargesToCustomer,
         ),
-        'charges': <dynamic>[],
+        'charges': <String, dynamic>{'loadingCharges': loadingCharges},
+        'applyLoadingChargesToCustomer': applyLoadingChargesToCustomer,
         'lines': lines.map((line) => line.toJson()).toList(),
         'gunnyBags': gunnyBags.map((bag) => bag.toJson()).toList(),
       };

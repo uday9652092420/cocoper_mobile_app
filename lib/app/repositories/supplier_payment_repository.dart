@@ -16,10 +16,19 @@ class SupplierPaymentRepository {
   Future<List<LookupOption>> fetchSuppliers() async {
     final response = await ApiService.get(EndPoints.suppliers);
     _requireSuccess(response, 'Unable to load suppliers.');
-    final data = _envelopeList(response!.data);
+    final data = _responseList(response!.data);
     return data
         .map(LookupOption.fromDynamic)
         .where((supplier) => supplier.id.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  Future<List<LookupOption>> fetchCustomers() async {
+    final response = await ApiService.get(EndPoints.customers);
+    _requireSuccess(response, 'Unable to load customers.');
+    return _responseList(response!.data)
+        .map(LookupOption.fromDynamic)
+        .where((customer) => customer.id.isNotEmpty)
         .toList(growable: false);
   }
 
@@ -33,6 +42,18 @@ class SupplierPaymentRepository {
       );
     }
     return _mapRows(raw).map(PurchaseInvoice.fromJson).toList(growable: false);
+  }
+
+  Future<List<CustomerPaymentInvoice>> fetchCustomerInvoices() async {
+    final response = await ApiService.get(EndPoints.directSales);
+    _requireSuccess(response, 'Unable to load customer invoices.');
+    return _responseList(response!.data)
+        .map(CustomerPaymentInvoice.fromJson)
+        .where((invoice) =>
+            invoice.id.isNotEmpty &&
+            invoice.number.isNotEmpty &&
+            invoice.customerId.isNotEmpty)
+        .toList(growable: false);
   }
 
   Future<SupplierPaymentCumulative> fetchSupplierPaymentCumulative(
@@ -108,6 +129,16 @@ class SupplierPaymentRepository {
     }
     throw const SupplierPaymentApiException(
       'The server returned an invalid supplier payment response.',
+    );
+  }
+
+  static List<Map<String, dynamic>> _responseList(dynamic body) {
+    if (body is List) return _mapRows(body);
+    if (body is Map && body['success'] == true && body['data'] is List) {
+      return _mapRows(body['data'] as List);
+    }
+    throw const SupplierPaymentApiException(
+      'The server returned an invalid lookup response.',
     );
   }
 

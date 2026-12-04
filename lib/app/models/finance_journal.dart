@@ -7,7 +7,11 @@ class FinanceJournalLine {
     this.accountCode = '',
     this.accountName = '',
     this.branchId = '',
+    this.costCenter = '',
     this.narration = '',
+    this.taxCategoryId = '',
+    this.taxableAmount = '0',
+    this.taxAmount = '0',
   });
 
   final String id;
@@ -15,7 +19,11 @@ class FinanceJournalLine {
   final String accountCode;
   final String accountName;
   final String branchId;
+  final String costCenter;
   final String narration;
+  final String taxCategoryId;
+  final String taxableAmount;
+  final String taxAmount;
   final String debit;
   final String credit;
 
@@ -26,7 +34,12 @@ class FinanceJournalLine {
         accountCode: _text(json['accountCode'] ?? json['account_code']),
         accountName: _text(json['accountName'] ?? json['account_name']),
         branchId: _text(json['branchId'] ?? json['branch_id']),
+        costCenter: _text(json['costCenter'] ?? json['cost_center']),
         narration: _text(json['narration'] ?? json['description']),
+        taxCategoryId: _text(json['taxCategoryId'] ?? json['tax_category_id']),
+        taxableAmount:
+            _amountText(json['taxableAmount'] ?? json['taxable_amount']),
+        taxAmount: _amountText(json['taxAmount'] ?? json['tax_amount']),
         debit: _amountText(json['debit']),
         credit: _amountText(json['credit']),
       );
@@ -35,9 +48,13 @@ class FinanceJournalLine {
       <String, dynamic>{
         'accountId': accountId,
         'branchId': selectedBranchId,
+        if (costCenter.isNotEmpty) 'costCenter': costCenter,
         'debit': debit,
         'credit': credit,
         'narration': narration.trim(),
+        if (taxCategoryId.isNotEmpty) 'taxCategoryId': taxCategoryId,
+        if (taxableAmount != '0') 'taxableAmount': taxableAmount,
+        if (taxAmount != '0') 'taxAmount': taxAmount,
       };
 
   double get debitValue => double.tryParse(debit) ?? 0;
@@ -100,7 +117,12 @@ class FinanceJournal {
       reference: _text(json['reference']),
       description: _text(json['description']),
       status: _text(json['status']),
-      sourceType: _text(json['sourceType'] ?? json['source_type']),
+      sourceType: _text(
+        json['sourceType'] ??
+            json['source_type'] ??
+            json['journalType'] ??
+            json['journal_type'],
+      ),
       branchId: _text(json['branchId'] ?? json['branch_id']),
       branchName: _text(json['branchName'] ?? json['branch_name']),
       amount: _number(json['amount']),
@@ -152,6 +174,43 @@ class FinanceAccount {
       throw const FormatException('The server returned an incomplete account.');
     }
     return account;
+  }
+}
+
+class FinanceTaxCategory {
+  const FinanceTaxCategory({
+    required this.id,
+    required this.name,
+    this.code = '',
+  });
+
+  final String id;
+  final String name;
+  final String code;
+
+  String get label => code.isEmpty ? name : '$code · $name';
+
+  factory FinanceTaxCategory.fromJson(Map<String, dynamic> json) {
+    final category = FinanceTaxCategory(
+      id: _text(json['id']),
+      code: _text(
+        json['code'] ?? json['taxCode'] ?? json['tax_code'],
+      ),
+      name: _text(
+        json['name'] ??
+            json['taxCategoryName'] ??
+            json['tax_category_name'] ??
+            json['categoryName'] ??
+            json['category_name'] ??
+            json['description'],
+      ),
+    );
+    if (category.id.isEmpty || category.name.isEmpty) {
+      throw const FormatException(
+        'The server returned an incomplete tax category.',
+      );
+    }
+    return category;
   }
 }
 

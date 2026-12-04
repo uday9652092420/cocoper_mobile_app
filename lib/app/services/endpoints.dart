@@ -189,6 +189,8 @@ class EndPoints {
 
   static const String customerReceipts = 'customer-receipts';
   static const String nextCustomerReceiptNumber = '$customerReceipts/next-no';
+  static const String supplierReceipts = '$customerReceipts/suppliers';
+  static const String nextSupplierReceiptNumber = '$supplierReceipts/next-no';
   static String customerReceiptCumulative(String customerId) =>
       '$customerReceipts/cumulative/$customerId';
   static String customerReceipt(String id) => '$customerReceipts/$id';
@@ -220,6 +222,7 @@ class EndPoints {
 
   static const String financeJournals = 'finance/journals';
   static const String financeAccounts = 'finance/accounts';
+  static const String financeTaxCategories = 'finance/tax-categories';
   static const String financeBankAccounts = 'finance/bank-accounts';
   static String financeJournal(String id) => '$financeJournals/$id';
   static String financeJournalPost(String id) => '${financeJournal(id)}/post';

@@ -346,7 +346,9 @@ class _SavedCustomerReceiptsViewState extends State<SavedCustomerReceiptsView> {
           ),
           const SizedBox(height: 6),
           Text(
-            _controller.customerName(receipt.customerId),
+            receipt.partyType == 'Supplier'
+                ? 'Supplier · ${_controller.partyName(receipt)}'
+                : _controller.partyName(receipt),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 13, color: _kMuted),
@@ -449,8 +451,14 @@ class _SavedCustomerReceiptsViewState extends State<SavedCustomerReceiptsView> {
   }
 
   Future<void> _showReceipt(CustomerReceipt receipt) async {
-    final detailedReceipt =
-        receipt.id.isEmpty ? null : await _controller.fetchReceipt(receipt.id);
+    final detailedReceipt = receipt.id.isEmpty
+        ? null
+        : receipt.partyType == 'Supplier'
+            ? await _controller.fetchPartyReceipt(
+                receipt.id,
+                partyType: 'Supplier',
+              )
+            : await _controller.fetchReceipt(receipt.id);
     if (!mounted) return;
     final viewReceipt = detailedReceipt ?? receipt;
     final attachments = CustomerReceiptAttachment.attachmentsFromJson(
@@ -471,8 +479,9 @@ class _SavedCustomerReceiptsViewState extends State<SavedCustomerReceiptsView> {
             children: [
               _detail('Date', viewReceipt.date),
               _detail(
-                'Customer',
-                _controller.customerName(viewReceipt.customerId),
+                'Party',
+                '${viewReceipt.partyType} · '
+                    '${_controller.partyName(viewReceipt)}',
               ),
               _detail('Invoice Mode', viewReceipt.invoiceMode),
               _detail('Invoice No', viewReceipt.invoiceNumber),

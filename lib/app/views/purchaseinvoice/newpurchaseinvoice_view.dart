@@ -49,6 +49,10 @@ class _NewPurchaseInvoiceViewState extends State<NewPurchaseInvoiceView> {
 
   String _mode = 'Tonnage';
   bool _piecesPercentage = false;
+  bool _applyLoadingCostInventory = false;
+  bool _applyMarketCessInventory = false;
+  bool _applyBagsAndSticksInventory = false;
+  bool _applyFreightInventory = false;
 
   /// True when the lines were copied from a Purchase Order. In that case item
   /// selection and line removal are locked, mirroring the web behaviour.
@@ -387,7 +391,59 @@ class _NewPurchaseInvoiceViewState extends State<NewPurchaseInvoiceView> {
             left: _labeledNumField('Bags & Sticks', _bagsSticksController),
             right: _labeledNumField('Freight', _freightController),
           ),
+          const SizedBox(height: 8),
+          _inventoryCheckbox(
+            key: const ValueKey('purchase-apply-loading-cost-inventory'),
+            label: 'Apply Loading Cost to Inventory',
+            value: _applyLoadingCostInventory,
+            onChanged: (value) =>
+                setState(() => _applyLoadingCostInventory = value),
+          ),
+          _inventoryCheckbox(
+            key: const ValueKey('purchase-apply-market-cess-inventory'),
+            label: 'Apply Market Cess to Inventory',
+            value: _applyMarketCessInventory,
+            onChanged: (value) =>
+                setState(() => _applyMarketCessInventory = value),
+          ),
+          _inventoryCheckbox(
+            key: const ValueKey('purchase-apply-bags-and-sticks-inventory'),
+            label: 'Apply Bags & Sticks to Inventory',
+            value: _applyBagsAndSticksInventory,
+            onChanged: (value) =>
+                setState(() => _applyBagsAndSticksInventory = value),
+          ),
+          _inventoryCheckbox(
+            key: const ValueKey('purchase-apply-freight-inventory'),
+            label: 'Apply Freight to Inventory',
+            value: _applyFreightInventory,
+            onChanged: (value) =>
+                setState(() => _applyFreightInventory = value),
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _inventoryCheckbox({
+    required Key key,
+    required String label,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    final status = widget.invoice?.status.trim().toLowerCase();
+    final disabled = status == 'approved' || status == 'posted';
+    return Material(
+      color: Colors.transparent,
+      child: CheckboxListTile(
+        key: key,
+        value: value,
+        onChanged: disabled ? null : (checked) => onChanged(checked ?? false),
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        visualDensity: VisualDensity.compact,
+        controlAffinity: ListTileControlAffinity.leading,
+        title: Text(label, style: const TextStyle(fontSize: 13, color: _kInk)),
       ),
     );
   }
@@ -1288,6 +1344,10 @@ class _NewPurchaseInvoiceViewState extends State<NewPurchaseInvoiceView> {
         marketCess: _parse(_marketCessController),
         bagsAndSticks: _parse(_bagsSticksController),
         freight: _parse(_freightController),
+        applyLoadingCostInventory: _applyLoadingCostInventory,
+        applyMarketCessInventory: _applyMarketCessInventory,
+        applyBagsAndSticksInventory: _applyBagsAndSticksInventory,
+        applyFreightInventory: _applyFreightInventory,
         grandTotal: grandTotal,
         outstandingAmount: grandTotal,
         lines: lines,
@@ -1304,6 +1364,10 @@ class _NewPurchaseInvoiceViewState extends State<NewPurchaseInvoiceView> {
         marketCess: _parse(_marketCessController),
         bagsAndSticks: _parse(_bagsSticksController),
         freight: _parse(_freightController),
+        applyLoadingCostInventory: _applyLoadingCostInventory,
+        applyMarketCessInventory: _applyMarketCessInventory,
+        applyBagsAndSticksInventory: _applyBagsAndSticksInventory,
+        applyFreightInventory: _applyFreightInventory,
         grandTotal: grandTotal,
         outstandingAmount: grandTotal,
         lines: lines,
@@ -1340,6 +1404,10 @@ class _NewPurchaseInvoiceViewState extends State<NewPurchaseInvoiceView> {
     _marketCessController.text = _formatNumber(invoice.marketCess);
     _bagsSticksController.text = _formatNumber(invoice.bagsAndSticks);
     _freightController.text = _formatNumber(invoice.freight);
+    _applyLoadingCostInventory = invoice.applyLoadingCostInventory;
+    _applyMarketCessInventory = invoice.applyMarketCessInventory;
+    _applyBagsAndSticksInventory = invoice.applyBagsAndSticksInventory;
+    _applyFreightInventory = invoice.applyFreightInventory;
 
     // Dispose the initial empty line before replacing with saved lines.
     final oldItems = List<_LineItem>.from(_lineItems);

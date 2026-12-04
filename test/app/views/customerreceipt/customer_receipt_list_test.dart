@@ -24,7 +24,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Draft receipt'), findsNWidgets(2));
-    expect(find.text('Acme Foods'), findsNWidgets(2));
+    expect(find.text('Acme Foods'), findsOneWidget);
     expect(find.text('Cumulative'), findsOneWidget);
     expect(find.text('Cash'), findsNWidgets(2));
   });

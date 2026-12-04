@@ -328,6 +328,10 @@ class PurchaseInvoiceController extends GetxController {
     required double marketCess,
     required double bagsAndSticks,
     required double freight,
+    required bool applyLoadingCostInventory,
+    required bool applyMarketCessInventory,
+    required bool applyBagsAndSticksInventory,
+    required bool applyFreightInventory,
     required double grandTotal,
     required double outstandingAmount,
     required List<PurchaseInvoiceLine> lines,
@@ -343,6 +347,10 @@ class PurchaseInvoiceController extends GetxController {
       marketCess: marketCess,
       bagsAndSticks: bagsAndSticks,
       freight: freight,
+      applyLoadingCostInventory: applyLoadingCostInventory,
+      applyMarketCessInventory: applyMarketCessInventory,
+      applyBagsAndSticksInventory: applyBagsAndSticksInventory,
+      applyFreightInventory: applyFreightInventory,
       grandTotal: grandTotal,
       outstandingAmount: outstandingAmount,
       status: 'Draft',
@@ -363,6 +371,10 @@ class PurchaseInvoiceController extends GetxController {
     required double marketCess,
     required double bagsAndSticks,
     required double freight,
+    required bool applyLoadingCostInventory,
+    required bool applyMarketCessInventory,
+    required bool applyBagsAndSticksInventory,
+    required bool applyFreightInventory,
     required double grandTotal,
     required double outstandingAmount,
     required List<PurchaseInvoiceLine> lines,
@@ -379,6 +391,10 @@ class PurchaseInvoiceController extends GetxController {
       marketCess: marketCess,
       bagsAndSticks: bagsAndSticks,
       freight: freight,
+      applyLoadingCostInventory: applyLoadingCostInventory,
+      applyMarketCessInventory: applyMarketCessInventory,
+      applyBagsAndSticksInventory: applyBagsAndSticksInventory,
+      applyFreightInventory: applyFreightInventory,
       grandTotal: grandTotal,
       outstandingAmount: outstandingAmount,
       status: status,
@@ -398,6 +414,10 @@ class PurchaseInvoiceController extends GetxController {
     required double marketCess,
     required double bagsAndSticks,
     required double freight,
+    required bool applyLoadingCostInventory,
+    required bool applyMarketCessInventory,
+    required bool applyBagsAndSticksInventory,
+    required bool applyFreightInventory,
     required double grandTotal,
     required double outstandingAmount,
     required String status,
@@ -424,6 +444,10 @@ class PurchaseInvoiceController extends GetxController {
         'marketCess': marketCess,
         'bagsAndSticks': bagsAndSticks,
         'freight': freight,
+        'applyLoadingCostInventory': applyLoadingCostInventory,
+        'applyMarketCessInventory': applyMarketCessInventory,
+        'applyBagsAndSticksInventory': applyBagsAndSticksInventory,
+        'applyFreightInventory': applyFreightInventory,
         'grandTotal': grandTotal,
         'outstandingAmount': outstandingAmount,
         'status': status,
@@ -438,8 +462,18 @@ class PurchaseInvoiceController extends GetxController {
       consolePrint('PURCHASE INVOICE NUMBER: $invoiceNo');
 
       final response = id == null
-          ? await ApiService.post(EndPoints.purchaseInvoices, body)
-          : await ApiService.put('${EndPoints.purchaseInvoices}/$id', body);
+          ? await ApiService.post(
+              EndPoints.purchaseInvoices,
+              body,
+              showServerErrors: false,
+              diagnosticLabel: 'purchase-invoice.create',
+            )
+          : await ApiService.put(
+              '${EndPoints.purchaseInvoices}/$id',
+              body,
+              showServerErrors: false,
+              diagnosticLabel: 'purchase-invoice.update',
+            );
 
       consolePrint('PURCHASE INVOICE SAVE STATUS: ${response?.statusCode}');
 

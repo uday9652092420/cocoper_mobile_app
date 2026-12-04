@@ -65,7 +65,7 @@ class NoInternetConnection extends StatelessWidget {
               },
               child: Text(
                 "reload".tr,
-                style: TextStyle(
+                style: const TextStyle(
                   color: Constants.primaryColor,
                   fontWeight: FontWeight.bold,
                 ),
@@ -77,7 +77,7 @@ class NoInternetConnection extends StatelessWidget {
               },
               child: Text(
                 "go_settings".tr,
-                style: TextStyle(
+                style: const TextStyle(
                   color: Constants.primaryColor,
                   fontWeight: FontWeight.bold,
                 ),

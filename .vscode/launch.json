@@ -34,8 +34,11 @@
             "name": "My New App",
             "request": "launch",
             "type": "dart",
-            "program": "lib/main.dart"
-            // Runs without environment file (defaults to development)
+            "program": "lib/main.dart",
+            "toolArgs": [
+                "--dart-define-from-file=env/development.json"
+            ]
+            // Uses the local API for Android emulator development.
         },
         {
             "name": "My New App (profile mode)",
