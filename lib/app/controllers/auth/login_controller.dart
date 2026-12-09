@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 
 import 'package:cocoper_mobile/app/config/environment.dart';
 import 'package:cocoper_mobile/app/controllers/auth/lang_selection_controller.dart';
+import 'package:cocoper_mobile/app/helpers/organization_scope.dart';
 import 'package:cocoper_mobile/app/helpers/secure_store.dart';
 import 'package:cocoper_mobile/app/helpers/shared_preferences.dart';
 import 'package:cocoper_mobile/app/localization/localization.dart';
@@ -336,6 +337,48 @@ class LoginController extends GetxController {
         }
 
         permissions = reconciliation.permissions!;
+        final loginUser = _asMap(loginResponse['user']);
+        final bootstrapUser = _asMap(bootstrapMap['user']);
+        final bootstrapOrganization = _asMap(bootstrapMap['organization']);
+        late final String? organizationId;
+        try {
+          organizationId = OrganizationScope.resolveId(
+            loginUserOrganizationId: loginUser?['organization_id'],
+            bootstrapUserOrganizationId: bootstrapUser?['organization_id'],
+            bootstrapOrganizationId: bootstrapOrganization?['id'],
+          );
+        } on FormatException {
+          await _clearRejectedLogin();
+          _showError(
+            'Organization verification failed',
+            'Login and bootstrap returned different organizations. '
+                'Please contact your administrator.',
+          );
+          return;
+        }
+        if (organizationId == null) {
+          await _clearRejectedLogin();
+          _showError(
+            'Organization unavailable',
+            'The server did not return a valid organization. '
+                'Please contact your administrator.',
+          );
+          return;
+        }
+        await SharedPrefsHelper.setString(
+          SharedPrefsHelper.organizationId,
+          organizationId,
+        );
+        final organizationName =
+            bootstrapOrganization?['organization_name']?.toString().trim();
+        if (organizationName != null &&
+            organizationName.isNotEmpty &&
+            organizationName.toLowerCase() != 'null') {
+          await SharedPrefsHelper.setString(
+            SharedPrefsHelper.organizationName,
+            organizationName,
+          );
+        }
         await _storeDefaultAttendanceBranch(bootstrapMap);
         await _restoreSavedLocale();
         MobileAppPermissions.beginSession(permissions);

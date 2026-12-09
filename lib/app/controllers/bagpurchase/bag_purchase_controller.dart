@@ -114,12 +114,27 @@ class BagPurchaseController extends GetxController {
   static Map<String, String> purchaseListHeaders(String organizationId) =>
       {'x-organization-id': organizationId};
 
-  /// Loads supplier, branch, and gunny bag selectors.
-  ///
-  /// All three are organization-level master data. The working Direct Sales
-  /// lookups fetch them without a branch header, so Bag Purchase does the same
-  /// rather than scoping the gunny bag read by the selected branch. The branch
-  /// argument is kept for call-site compatibility and only resolves scope.
+  @visibleForTesting
+  static Map<String, dynamic> lookupQueryParameters(
+    String organizationId, {
+    String branchId = '',
+  }) =>
+      {
+        'organizationId': organizationId,
+        if (branchId.isNotEmpty) 'branchId': branchId,
+      };
+
+  @visibleForTesting
+  static Map<String, String> lookupHeaders(
+    String organizationId, {
+    String branchId = '',
+  }) =>
+      {
+        'x-organization-id': organizationId,
+        if (branchId.isNotEmpty) 'x-branch-id': branchId,
+      };
+
+  /// Loads supplier, branch, and gunny bag selectors in the current scope.
   Future<void> loadLookups({String branchId = ''}) async {
     if (isLoadingLookups.value) return;
 
@@ -127,28 +142,50 @@ class BagPurchaseController extends GetxController {
     lookupError.value = '';
 
     try {
-      await _readScope();
+      final scope = await _readScope(branchOverride: branchId);
+      final organizationQuery = lookupQueryParameters(scope.organizationId);
+      final organizationHeaders = lookupHeaders(scope.organizationId);
+      final bagQuery = lookupQueryParameters(
+        scope.organizationId,
+        branchId: scope.branchId,
+      );
+      final bagHeaders = lookupHeaders(
+        scope.organizationId,
+        branchId: scope.branchId,
+      );
 
       final responses = await Future.wait([
-        ApiService.get(EndPoints.suppliers),
-        ApiService.get(EndPoints.branches),
-        ApiService.get(EndPoints.gunnyBags),
+        ApiService.get(
+          EndPoints.suppliers,
+          queryParameters: organizationQuery,
+          headers: organizationHeaders,
+        ),
+        ApiService.get(
+          EndPoints.branches,
+          queryParameters: organizationQuery,
+          headers: organizationHeaders,
+        ),
+        ApiService.get(
+          EndPoints.gunnyBags,
+          queryParameters: bagQuery,
+          headers: bagHeaders,
+        ),
       ]);
 
-      final parsedSuppliers = _decodeLookupList(
+      final parsedSuppliers = decodeLookupList(
         responses[0]?.data,
         nameKeys: const ['supplier_name', 'name', 'supplierName'],
         codeKeys: const ['supplier_code', 'code', 'supplierCode'],
       );
-      final parsedBranches = _decodeLookupList(
+      final parsedBranches = decodeLookupList(
         responses[1]?.data,
         nameKeys: const ['branch_name', 'name', 'branchName'],
         codeKeys: const ['branch_code', 'code', 'branchCode'],
       );
-      if (responses[0]?.statusCode == 200) {
+      if (responses[0]?.statusCode == 200 && parsedSuppliers != null) {
         suppliers.assignAll(parsedSuppliers);
       }
-      if (responses[1]?.statusCode == 200) {
+      if (responses[1]?.statusCode == 200 && parsedBranches != null) {
         branches.assignAll(parsedBranches);
       }
 
@@ -162,18 +199,26 @@ class BagPurchaseController extends GetxController {
       }
 
       final failures = <String>[
-        if (responses[0]?.statusCode != 200 || parsedSuppliers.isEmpty)
+        if (responses[0]?.statusCode != 200)
           _lookupFailure(
             'suppliers',
             responses[0]?.statusCode,
             responses[0]?.data,
-          ),
-        if (responses[1]?.statusCode != 200 || parsedBranches.isEmpty)
+          )
+        else if (parsedSuppliers == null)
+          'Supplier lookup returned an unsupported response format.'
+        else if (parsedSuppliers.isEmpty)
+          'No suppliers are available for this organization.',
+        if (responses[1]?.statusCode != 200)
           _lookupFailure(
             'branches',
             responses[1]?.statusCode,
             responses[1]?.data,
-          ),
+          )
+        else if (parsedBranches == null)
+          'Branch lookup returned an unsupported response format.'
+        else if (parsedBranches.isEmpty)
+          'No branches are available for this organization.',
         if (bagResponse?.statusCode != 200)
           _lookupFailure(
             'gunny bags',
@@ -183,7 +228,9 @@ class BagPurchaseController extends GetxController {
         else if (parsedBags == null)
           'Gunny bag lookup returned an unsupported response format.'
         else if (parsedBags.isEmpty)
-          'No gunny bags are available for this organization.',
+          scope.branchId.isEmpty
+              ? 'No gunny bags are available for this organization.'
+              : 'No gunny bags are available for the selected branch.',
       ];
       lookupError.value = failures.join(' ');
     } catch (error) {
@@ -385,11 +432,15 @@ class BagPurchaseController extends GetxController {
   }
 
   Future<_BagPurchaseScope> _readScope({String? branchOverride}) async {
-    final organizationId = await SharedPrefsHelper.getString(
+    final organizationId = (await SharedPrefsHelper.getString(
       SharedPrefsHelper.organizationId,
-    );
-    final selectedBranch = branchOverride ??
-        await SharedPrefsHelper.getString(SharedPrefsHelper.selectedBranchId);
+    ))
+        .trim();
+    final selectedBranch = (branchOverride ??
+            await SharedPrefsHelper.getString(
+              SharedPrefsHelper.selectedBranchId,
+            ))
+        .trim();
     if (organizationId.trim().isEmpty) {
       throw const _BagPurchaseRequestException(
         'Organization scope is unavailable. Please sign in again.',
@@ -458,17 +509,17 @@ class BagPurchaseController extends GetxController {
     );
   }
 
-  static List<BagPurchaseLookup> _decodeLookupList(
+  @visibleForTesting
+  static List<BagPurchaseLookup>? decodeLookupList(
     Object? data, {
     required List<String> nameKeys,
     required List<String> codeKeys,
-    bool includeRate = false,
   }) {
     Object? value = data;
     for (var depth = 0; depth < 3 && value is Map<dynamic, dynamic>; depth++) {
       value = value['data'] ?? value['items'] ?? value['records'];
     }
-    if (value is! List) return const [];
+    if (value is! List) return null;
 
     return value
         .whereType<Map<dynamic, dynamic>>()
@@ -488,11 +539,7 @@ class BagPurchaseController extends GetxController {
             id: id,
             name: name.isEmpty ? id : name,
             code: firstValue(codeKeys),
-            ratePerBag: includeRate
-                ? BagPurchase.parseNumber(
-                    json['rate_per_bag'] ?? json['ratePerBag'],
-                  )
-                : 0,
+            ratePerBag: 0,
           );
         })
         .where((option) => option.id.isNotEmpty)

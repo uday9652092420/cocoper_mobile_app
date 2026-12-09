@@ -27,7 +27,8 @@ void main() {
     SharedPreferences.setMockInitialValues({'organizationId': 'org-1'});
   });
 
-  test('list request is organization-scoped and never sends a branch scope', () {
+  test('list request is organization-scoped and never sends a branch scope',
+      () {
     final query = BagPurchaseController.purchaseListQueryParameters('org-1');
     expect(query, {'organizationId': 'org-1'});
     expect(query.containsKey('branchId'), isFalse);
@@ -35,6 +36,62 @@ void main() {
     final headers = BagPurchaseController.purchaseListHeaders('org-1');
     expect(headers, {'x-organization-id': 'org-1'});
     expect(headers.containsKey('x-branch-id'), isFalse);
+  });
+
+  test('lookup requests pass organization scope and branch scope for bags', () {
+    expect(
+      BagPurchaseController.lookupQueryParameters('org-1'),
+      {'organizationId': 'org-1'},
+    );
+    expect(
+      BagPurchaseController.lookupHeaders('org-1'),
+      {'x-organization-id': 'org-1'},
+    );
+    expect(
+      BagPurchaseController.lookupQueryParameters(
+        'org-1',
+        branchId: 'branch-1',
+      ),
+      {'organizationId': 'org-1', 'branchId': 'branch-1'},
+    );
+    expect(
+      BagPurchaseController.lookupHeaders(
+        'org-1',
+        branchId: 'branch-1',
+      ),
+      {'x-organization-id': 'org-1', 'x-branch-id': 'branch-1'},
+    );
+  });
+
+  test('decodes supplier and branch lookup response shapes', () {
+    final suppliers = BagPurchaseController.decodeLookupList(
+      {
+        'success': true,
+        'data': [
+          {'id': 'supplier-1', 'name': 'Supplier One', 'code': 'SUP-1'},
+        ],
+      },
+      nameKeys: const ['supplier_name', 'name', 'supplierName'],
+      codeKeys: const ['supplier_code', 'code', 'supplierCode'],
+    );
+    final branches = BagPurchaseController.decodeLookupList(
+      [
+        {'id': 'branch-1', 'branch_name': 'Main', 'branch_code': 'BR-1'},
+      ],
+      nameKeys: const ['branch_name', 'name', 'branchName'],
+      codeKeys: const ['branch_code', 'code', 'branchCode'],
+    );
+
+    expect(suppliers?.single.label, 'Supplier One (SUP-1)');
+    expect(branches?.single.label, 'Main (BR-1)');
+    expect(
+      BagPurchaseController.decodeLookupList(
+        {'success': true},
+        nameKeys: const ['name'],
+        codeKeys: const ['code'],
+      ),
+      isNull,
+    );
   });
 
   test('decodes the verified backend envelope and record shape', () {
@@ -106,7 +163,8 @@ void main() {
     );
   });
 
-  test('rejects an envelope without a list instead of reporting no records', () {
+  test('rejects an envelope without a list instead of reporting no records',
+      () {
     expect(
       () => BagPurchaseController.decodePurchaseList({'success': true}),
       throwsException,

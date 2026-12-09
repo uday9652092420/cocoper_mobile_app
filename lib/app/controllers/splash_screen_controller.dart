@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import 'auth/lang_selection_controller.dart';
+import '../helpers/organization_scope.dart';
 import '../helpers/secure_store.dart';
 import '../helpers/shared_preferences.dart';
 import '../routes/app_routes.dart';
@@ -148,18 +149,18 @@ class SplashScreenController extends GetxController {
     }
 
     final organization = _asMap(bootstrap['organization']);
-    final userOrganizationId = _normalizedValue(user?['organization_id']);
-    final bootstrapOrganizationId = _normalizedValue(organization?['id']);
-    if (userOrganizationId != null &&
-        bootstrapOrganizationId != null &&
-        userOrganizationId != bootstrapOrganizationId) {
+    final organizationId = OrganizationScope.resolveId(
+      bootstrapUserOrganizationId: user?['organization_id'],
+      bootstrapOrganizationId: organization?['id'],
+    );
+    if (organizationId == null) {
       throw const FormatException(
-        'Bootstrap user and organization scopes do not match.',
+        'Bootstrap did not return a valid organization scope.',
       );
     }
     await _storeIfPresent(
       SharedPrefsHelper.organizationId,
-      userOrganizationId ?? bootstrapOrganizationId,
+      organizationId,
     );
     if (organization != null) {
       await _storeIfPresent(
