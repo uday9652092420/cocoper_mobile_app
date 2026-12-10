@@ -7,6 +7,7 @@ import 'package:get/get.dart' show GetMaterialApp;
 
 void main() {
   testWidgets('loads and displays saved journal entries', (tester) async {
+    Map<String, dynamic>? journalQuery;
     final service = FinanceJournalService(
       get: (endpoint, {queryParameters}) async {
         final data = endpoint == EndPoints.financeJournals
@@ -21,6 +22,16 @@ void main() {
                   'amount': 125.5,
                   'branchId': 'branch-uuid',
                 },
+                {
+                  'id': 'journal-2',
+                  'voucherNumber': 'JV-000002',
+                  'date': '2026-12-10',
+                  'status': 'Posted',
+                  'sourceType': 'purchase-invoice',
+                  'reference': 'QPI-01',
+                  'amount': 14950,
+                  'branchId': 'branch-uuid',
+                },
               ]
             : {
                 'branches': [
@@ -31,6 +42,9 @@ void main() {
                 ],
                 'default_branch_id': 'branch-uuid',
               };
+        if (endpoint == EndPoints.financeJournals) {
+          journalQuery = queryParameters;
+        }
         return Response<dynamic>(
           requestOptions: RequestOptions(path: endpoint),
           statusCode: 200,
@@ -48,8 +62,11 @@ void main() {
 
     expect(find.text('Journal Entries'), findsOneWidget);
     expect(find.text('JV-000001'), findsOneWidget);
-    expect(find.text('Posted'), findsOneWidget);
+    expect(find.text('JV-000002'), findsOneWidget);
+    expect(find.text('Posted'), findsNWidgets(2));
     expect(find.text('Reference: REF-1'), findsOneWidget);
+    expect(find.text('Purchase Invoice'), findsOneWidget);
+    expect(journalQuery, isEmpty);
 
     await tester.tap(find.text('All branches'));
     await tester.pumpAndSettle();

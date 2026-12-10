@@ -31,13 +31,14 @@ class FinanceJournalService {
   final FinancePutRequest _put;
 
   Future<List<FinanceJournal>> fetchJournals({
-    required String sourceType,
+    String? sourceType,
     String? branchId,
   }) async {
     final response = await _get(
       EndPoints.financeJournals,
       queryParameters: <String, dynamic>{
-        'sourceType': sourceType,
+        if (sourceType != null && sourceType.isNotEmpty)
+          'sourceType': sourceType,
         if (branchId != null && branchId.isNotEmpty) 'branchId': branchId,
       },
     );

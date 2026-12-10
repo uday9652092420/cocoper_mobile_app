@@ -14,6 +14,7 @@ class SavedJournalEntriesView extends StatelessWidget {
   @override
   Widget build(BuildContext context) => FinanceJournalListView(
         sourceType: 'journal-entry',
+        includeAllSources: true,
         service: service,
       );
 }

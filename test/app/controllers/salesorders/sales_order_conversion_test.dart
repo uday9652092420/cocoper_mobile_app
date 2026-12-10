@@ -54,10 +54,11 @@ void main() {
   ];
 
   Future<bool> convert(
-    SalesOrderController controller,
-  ) =>
+    SalesOrderController controller, {
+    String soNumber = 'COP-SO-01',
+  }) =>
       controller.createSalesOrder(
-        soNumber: 'COP-SO-01',
+        soNumber: soNumber,
         date: '2026-10-26',
         customerId: 'customer-1',
         remarks: 'Converted from COP-01',
@@ -131,6 +132,57 @@ void main() {
       calls.where((call) => call.contains(EndPoints.purchaseOrders)),
       isEmpty,
     );
+  });
+
+  test('retries conversion once when the Sales Order number already exists',
+      () async {
+    await SharedPrefsHelper.setString(
+      SharedPrefsHelper.organizationName,
+      'Coconut',
+    );
+    final requestNumbers = <String>[];
+    var postCount = 0;
+    var listCount = 0;
+    final controller = SalesOrderController(
+      postRequest: (endpoint, body) async {
+        postCount++;
+        final request = Map<String, dynamic>.from(body as Map);
+        requestNumbers.add(request['soNumber'] as String);
+        if (postCount == 1) {
+          return response(409, {
+            'message': 'A Sales Order with this number already exists.',
+          });
+        }
+        return response(201, {
+          'success': true,
+          'data': {
+            'id': 'sales-order-retried',
+            'soNumber': request['soNumber'],
+            'sourcePOId': 'purchase-order-1',
+            'poNumber': 'COP-01',
+          },
+        });
+      },
+      getRequest: (endpoint) async {
+        listCount++;
+        if (listCount == 1) return response(200, <dynamic>[]);
+        return response(200, [
+          {
+            'id': 'sales-order-retried',
+            'soNumber': 'CSO-02',
+            'sourcePOId': 'purchase-order-1',
+            'poNumber': 'COP-01',
+            'status': 'Draft',
+          },
+        ]);
+      },
+    );
+
+    expect(await convert(controller, soNumber: 'CSO-01'), isTrue);
+    expect(requestNumbers, ['CSO-01', 'CSO-02']);
+    expect(controller.lastCreatedSalesOrderReference, 'CSO-02');
+    expect(controller.isPurchaseOrderConversionBlocked('purchase-order-1'),
+        isTrue);
   });
 
   test('confirms the backend direct Sales Order response without a list read',

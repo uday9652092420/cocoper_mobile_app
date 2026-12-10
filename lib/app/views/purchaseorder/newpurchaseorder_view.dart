@@ -541,7 +541,7 @@ class _NewPurchaseOrderViewState extends State<NewPurchaseOrderView> {
   }
 
   Widget _buildEditActions() {
-    if (widget.readOnly) return const SizedBox.shrink();
+    if (widget.readOnly && !_isApproved) return const SizedBox.shrink();
 
     if (_isLoadingOrder) {
       return const Center(
@@ -1426,7 +1426,6 @@ class _NewPurchaseOrderViewState extends State<NewPurchaseOrderView> {
         arguments: order,
       );
       final resultMap = result is Map ? result : null;
-      final salesOrderId = resultMap?['salesOrderId']?.toString();
       final salesOrderReference = result is String
           ? result
           : resultMap?['salesOrderReference']?.toString();
@@ -1444,11 +1443,6 @@ class _NewPurchaseOrderViewState extends State<NewPurchaseOrderView> {
               : 'Sales Order $salesOrderReference created. The Purchase Order '
                   'could not be refreshed; retry loading it to verify status.',
         );
-      }
-      if ((salesOrderId?.isNotEmpty == true ||
-              salesOrderReference?.isNotEmpty == true) &&
-          mounted) {
-        await Get.offNamed<void>(Routes.savedSalesOrders);
       }
     } finally {
       if (mounted) {

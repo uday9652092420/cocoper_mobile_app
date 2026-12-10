@@ -396,7 +396,7 @@ class SalesOrderController extends GetxController {
   // ============================================================
 
   /// Reproduces the web client-side numbering: <OrganizationInitial>SO-<NN>.
-  Future<String> generateSoNumber() async {
+  Future<String> generateSoNumber({String? after}) async {
     final organizationName = await SharedPrefsHelper.getString(
       SharedPrefsHelper.organizationName,
     );
@@ -415,6 +415,14 @@ class SalesOrderController extends GetxController {
         if (parsed != null && parsed > maxNumber) {
           maxNumber = parsed;
         }
+      }
+    }
+
+    final previousNumber = after?.trim().toUpperCase();
+    if (previousNumber != null && previousNumber.startsWith(prefix)) {
+      final parsed = int.tryParse(previousNumber.substring(prefix.length));
+      if (parsed != null && parsed > maxNumber) {
+        maxNumber = parsed;
       }
     }
 
@@ -1081,21 +1089,24 @@ class SalesOrderController extends GetxController {
         await _saveConversionLocks();
       }
 
-      final body = SalesOrder(
-        soNumber: soNumber,
-        date: date,
-        customerId: customerId,
-        branchId: branchId,
-        remarks: remarks,
-        status: status,
-        mode: mode,
-        sourcePoId: sourcePoId,
-        poNumber: poNumber,
-        lines: lines,
-      ).toCreateRequestJson();
+      Map<String, dynamic> createBody(String number) => SalesOrder(
+            soNumber: number,
+            date: date,
+            customerId: customerId,
+            branchId: branchId,
+            remarks: remarks,
+            status: status,
+            mode: mode,
+            sourcePoId: sourcePoId,
+            poNumber: poNumber,
+            lines: lines,
+          ).toCreateRequestJson();
+
+      var effectiveSoNumber = soNumber;
+      var body = createBody(effectiveSoNumber);
 
       consolePrint('SALES ORDER CREATE REQUEST');
-      consolePrint('SALES ORDER NUMBER: $soNumber');
+      consolePrint('SALES ORDER NUMBER: $effectiveSoNumber');
       if (conversionPoId.isNotEmpty) {
         consolePrint(
           'SALES ORDER CONVERSION REQUEST: purchaseOrderId=$conversionPoId',
@@ -1103,7 +1114,7 @@ class SalesOrderController extends GetxController {
       }
 
       createSubmitted = true;
-      final response = await _post(
+      var response = await _post(
         EndPoints.salesOrders,
         body,
         showServerErrors: false,
@@ -1126,7 +1137,9 @@ class SalesOrderController extends GetxController {
         );
       }
 
-      if (conversionPoId.isNotEmpty && response?.statusCode == 409) {
+      for (var duplicateRetry = 0;
+          conversionPoId.isNotEmpty && response?.statusCode == 409;
+          duplicateRetry++) {
         final responseOrder = _extractExistingSalesOrder(response?.data);
         SalesOrder? existing;
         if (responseOrder != null &&
@@ -1139,6 +1152,28 @@ class SalesOrderController extends GetxController {
         if (existing != null) {
           await _rememberExistingConversion(conversionPoId, existing);
         }
+
+        final serverMessage = _extractMessage(response?.data);
+        final duplicateNumber = _isDuplicateSalesOrderNumber(serverMessage);
+        if (existing == null && duplicateNumber && duplicateRetry == 0) {
+          effectiveSoNumber = await generateSoNumber(after: effectiveSoNumber);
+          body = createBody(effectiveSoNumber);
+          consolePrint(
+            'SALES ORDER NUMBER CONFLICT: retrying conversion with '
+            '$effectiveSoNumber',
+          );
+          response = await _post(
+            EndPoints.salesOrders,
+            body,
+            showServerErrors: false,
+            diagnosticLabel: 'sales-order.create',
+          );
+          consolePrint(
+            'SALES ORDER NUMBER RETRY STATUS: ${response?.statusCode}',
+          );
+          continue;
+        }
+
         final reference = existing?.soNumber ?? '';
         if (reference.isNotEmpty) {
           conversionReferences[conversionPoId] = reference;
@@ -1149,7 +1184,9 @@ class SalesOrderController extends GetxController {
           lastExistingSalesOrderId = existing!.id;
           lastExistingSalesOrderReference = existing.soNumber;
         }
-        final serverMessage = _extractMessage(response?.data);
+        if (existing == null && duplicateNumber) {
+          await _removeConversionLock(conversionPoId);
+        }
         errorToast(
           reference.isEmpty
               ? serverMessage.isNotEmpty
@@ -1253,7 +1290,7 @@ class SalesOrderController extends GetxController {
           if (refreshed) {
             SalesOrder? savedOrder;
             for (final order in salesOrders) {
-              if (order.soNumber == soNumber ||
+              if (order.soNumber == effectiveSoNumber ||
                   (lastCreatedSalesOrderId?.isNotEmpty == true &&
                       order.id == lastCreatedSalesOrderId)) {
                 savedOrder = order;
@@ -1660,6 +1697,11 @@ class SalesOrderController extends GetxController {
     }
     return '';
   }
+
+  bool _isDuplicateSalesOrderNumber(String message) =>
+      message.toLowerCase().contains(
+            'sales order with this number already exists',
+          );
 
   SalesOrder? _extractExistingSalesOrder(dynamic data) {
     if (data is! Map) return null;

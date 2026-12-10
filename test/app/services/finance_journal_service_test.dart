@@ -48,6 +48,34 @@ void main() {
     expect(entries.single.debit, 250);
   });
 
+  test('lists all journal sources when no source type is requested', () async {
+    final calls = <({String endpoint, Map<String, dynamic>? query})>[];
+    final service = FinanceJournalService(
+      get: (endpoint, {queryParameters}) async {
+        calls.add((endpoint: endpoint, query: queryParameters));
+        return _response(endpoint, {
+          'success': true,
+          'data': [
+            {
+              'id': 'journal-1',
+              'voucherNumber': 'JV-000001',
+              'date': '2026-12-10',
+              'status': 'Posted',
+              'sourceType': 'purchase-invoice',
+            },
+          ],
+        });
+      },
+    );
+
+    final entries = await service.fetchJournals();
+
+    expect(calls.single.endpoint, EndPoints.financeJournals);
+    expect(calls.single.query, isEmpty);
+    expect(entries.single.sourceType, 'purchase-invoice');
+    expect(entries.single.status, 'Posted');
+  });
+
   test('returns the server-generated voucher after journal creation', () async {
     Map<String, dynamic>? submitted;
     var requestedEndpoint = '';

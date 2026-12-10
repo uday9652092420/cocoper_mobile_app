@@ -270,26 +270,12 @@ class _PurchaseOrderViewState extends State<PurchaseOrderView> {
                       ],
                       if (linkedSalesOrder != null) ...[
                         const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Converted to ${linkedSalesOrder.soNumber}',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: _kMuted,
-                                ),
-                              ),
-                            ),
-                            if (_hasPermission('purchase-order.read'))
-                              TextButton(
-                                onPressed: () => Get.toNamed<void>(
-                                  Routes.viewSalesOrder,
-                                  arguments: linkedSalesOrder.id,
-                                ),
-                                child: const Text('View Sales Order'),
-                              ),
-                          ],
+                        Text(
+                          'Converted to ${linkedSalesOrder.soNumber}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: _kMuted,
+                          ),
                         ),
                       ],
                       const SizedBox(height: 8),
@@ -365,7 +351,13 @@ class _PurchaseOrderViewState extends State<PurchaseOrderView> {
     final canView = _hasPermission('purchase-order.read') ||
         _hasPermission('purchase-order.edit');
     final canConvert = _isApproved(po) && isUnconvertedOrder && canView;
-    if (!canView && !canEdit && !canDelete && !canConvert) {
+    final canViewSalesOrder =
+        linkedSalesOrder != null && _hasPermission('purchase-order.read');
+    if (!canView &&
+        !canEdit &&
+        !canDelete &&
+        !canConvert &&
+        !canViewSalesOrder) {
       return const SizedBox.shrink();
     }
 
@@ -381,12 +373,36 @@ class _PurchaseOrderViewState extends State<PurchaseOrderView> {
               icon: const Icon(Icons.visibility_outlined),
               color: _kGreen,
             ),
+          if (canViewSalesOrder)
+            TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFF0E8F86),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 40),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: () => Get.toNamed<void>(
+                Routes.viewSalesOrder,
+                arguments: linkedSalesOrder!.id,
+              ),
+              child: const Text(
+                'View Sales Order',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
           if (canConvert)
-            IconButton(
-              tooltip: 'Convert to Sales Order',
+            TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFF0E8F86),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 40),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
               onPressed: () => _convertToSalesOrder(po),
-              icon: const Icon(Icons.swap_horiz),
-              color: const Color(0xFF0E8F86),
+              child: const Text(
+                'Convert to Sales Order',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
             ),
           if (canEdit)
             IconButton(

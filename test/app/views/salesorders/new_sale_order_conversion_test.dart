@@ -38,7 +38,7 @@ class _StubSalesOrderController extends SalesOrderController {
   }
 
   @override
-  Future<String> generateSoNumber() async => 'SO-01';
+  Future<String> generateSoNumber({String? after}) async => 'SO-01';
 
   @override
   Future<bool> createSalesOrder({

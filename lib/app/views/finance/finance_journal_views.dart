@@ -55,8 +55,17 @@ String _journalAmountText(String raw) {
   return value.endsWith('.') ? value.substring(0, value.length - 1) : value;
 }
 
-String _sourceTypeLabel(String sourceType) =>
-    sourceType == 'petty-cash' ? 'Petty Cash' : 'Journal Entry';
+String _sourceTypeLabel(String sourceType) {
+  final words = sourceType
+      .trim()
+      .replaceAll(RegExp(r'[-_]'), ' ')
+      .split(RegExp(r'\s+'))
+      .where((word) => word.isNotEmpty);
+  final label = words
+      .map((word) => '${word[0].toUpperCase()}${word.substring(1)}')
+      .join(' ');
+  return label.isEmpty ? 'Journal Entry' : label;
+}
 
 double _journalAmount(FinanceJournal journal) {
   if (journal.amount != 0) return journal.amount;
@@ -81,10 +90,12 @@ class FinanceJournalListView extends StatefulWidget {
   const FinanceJournalListView({
     super.key,
     required this.sourceType,
+    this.includeAllSources = false,
     this.service,
   });
 
   final String sourceType;
+  final bool includeAllSources;
   final FinanceJournalService? service;
 
   @override
@@ -126,7 +137,7 @@ class _FinanceJournalListViewState extends State<FinanceJournalListView> {
     });
     try {
       final journals = await _service.fetchJournals(
-        sourceType: widget.sourceType,
+        sourceType: widget.includeAllSources ? null : widget.sourceType,
       );
       var assignedBranches = const <FinanceBranch>[];
       var branchLoadError = '';
@@ -685,7 +696,9 @@ class _FinanceJournalListViewState extends State<FinanceJournalListView> {
             final changed = await Get.toNamed<dynamic>(
               Routes.financeJournalDetail,
               arguments: {
-                'sourceType': widget.sourceType,
+                'sourceType': journal.sourceType.isEmpty
+                    ? widget.sourceType
+                    : journal.sourceType,
                 'journalId': journal.id,
               },
             );

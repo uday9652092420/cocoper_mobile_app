@@ -145,7 +145,7 @@ class _StubSalesOrderController extends SalesOrderController {
   }
 
   @override
-  Future<String> generateSoNumber() async => 'TSO-01';
+  Future<String> generateSoNumber({String? after}) async => 'TSO-01';
 }
 
 class _ConversionResultScreen extends StatelessWidget {
@@ -156,9 +156,23 @@ class _ConversionResultScreen extends StatelessWidget {
     return Scaffold(
       body: Center(
         child: ElevatedButton(
-          onPressed: () => Get.back<dynamic>(
-            result: const {'salesOrderId': 'so-1'},
-          ),
+          onPressed: () {
+            _salesOrderStub.orders.add(
+              const SalesOrder(
+                id: 'so-1',
+                soNumber: 'GSO-10',
+                status: 'Draft',
+                sourcePoId: 'po-1',
+                poNumber: 'TPO-01',
+              ),
+            );
+            Get.back<dynamic>(
+              result: const {
+                'salesOrderId': 'so-1',
+                'salesOrderReference': 'GSO-10',
+              },
+            );
+          },
           child: const Text('Confirm conversion'),
         ),
       ),
@@ -279,7 +293,10 @@ void main() {
     expect(find.byTooltip('Delete Purchase Order'), findsNothing);
     expect(find.byTooltip('Convert to Sales Order'), findsNothing);
     expect(find.text('Converted to GSO-10'), findsOneWidget);
-    expect(find.text('View Sales Order'), findsOneWidget);
+    expect(
+      find.widgetWithText(TextButton, 'View Sales Order'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('unconverted Draft Purchase Order remains editable', (
@@ -328,7 +345,11 @@ void main() {
     expect(find.byTooltip('View Purchase Order'), findsOneWidget);
     expect(find.byTooltip('Edit Purchase Order'), findsNothing);
     expect(find.byTooltip('Delete Purchase Order'), findsNothing);
-    expect(find.byTooltip('Convert to Sales Order'), findsOneWidget);
+    expect(
+      find.widgetWithText(TextButton, 'Convert to Sales Order'),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.swap_horiz), findsNothing);
   });
 
   testWidgets('approved Purchase Order conversion passes the selected order', (
@@ -353,10 +374,52 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Convert to Sales Order'));
+    await tester.tap(find.text('Convert to Sales Order'));
     await tester.pumpAndSettle();
 
     expect(find.text('Convert TPO-01'), findsOneWidget);
+  });
+
+  testWidgets('saved order shows View Sales Order after conversion', (
+    tester,
+  ) async {
+    _stub.purchaseOrders.assignAll([_testOrder(status: 'Approved')]);
+
+    await tester.pumpWidget(
+      GetMaterialApp(
+        home: const PurchaseOrderView(),
+        getPages: [
+          GetPage<dynamic>(
+            name: Routes.newSaleOrder,
+            page: () => const _ConversionResultScreen(),
+          ),
+          GetPage<dynamic>(
+            name: Routes.viewSalesOrder,
+            page: () => const Scaffold(
+              body: Text('Sales Order details destination'),
+            ),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Convert to Sales Order'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm conversion'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Converted to GSO-10'), findsOneWidget);
+    expect(find.text('Convert to Sales Order'), findsNothing);
+    expect(
+      find.widgetWithText(TextButton, 'View Sales Order'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('View Sales Order'));
+    await tester.pumpAndSettle();
+
+    expect(Get.currentRoute, Routes.viewSalesOrder);
+    expect(find.text('Sales Order details destination'), findsOneWidget);
   });
 
   testWidgets('draft View action opens a read-only form', (tester) async {
@@ -376,6 +439,35 @@ void main() {
 
     expect(find.text('View Purchase Order'), findsOneWidget);
     expect(find.text('Save Changes'), findsNothing);
+    expect(
+      tester
+          .widgetList<TextField>(find.byType(TextField))
+          .every((field) => field.readOnly),
+      isTrue,
+    );
+  });
+
+  testWidgets('approved View action allows conversion to Sales Order', (
+    tester,
+  ) async {
+    final order = _testOrder(status: 'Approved');
+    _stub.purchaseOrders.assignAll([order]);
+    _stub.authoritativeOrder = order;
+
+    await tester.pumpWidget(
+      GetMaterialApp(
+        home: const PurchaseOrderView(),
+        getPages: AppPages.routes,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('View Purchase Order'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('View Purchase Order'), findsOneWidget);
+    expect(find.text('Save Changes'), findsNothing);
+    expect(find.text('Approve'), findsNothing);
+    expect(find.text('Convert to Sales Order'), findsOneWidget);
     expect(
       tester
           .widgetList<TextField>(find.byType(TextField))
@@ -791,7 +883,8 @@ void main() {
     );
   });
 
-  testWidgets('confirmed conversion returns to Saved Sales Orders', (
+  testWidgets(
+      'confirmed conversion shows View Sales Order on the Purchase Order', (
     tester,
   ) async {
     final approvedOrder = _testOrder(status: 'Approved');
@@ -803,12 +896,6 @@ void main() {
           GetPage<dynamic>(
             name: Routes.newSaleOrder,
             page: () => const _ConversionResultScreen(),
-          ),
-          GetPage<dynamic>(
-            name: Routes.savedSalesOrders,
-            page: () => const Scaffold(
-              body: Text('Saved Sales Orders destination'),
-            ),
           ),
           GetPage<dynamic>(
             name: Routes.viewSalesOrder,
@@ -826,9 +913,12 @@ void main() {
     await tester.tap(find.text('Confirm conversion'));
     await tester.pumpAndSettle();
 
-    expect(Get.currentRoute, Routes.savedSalesOrders);
-    expect(find.text('Saved Sales Orders destination'), findsOneWidget);
-    expect(find.text('Sales Order details destination'), findsNothing);
+    expect(find.text('View Sales Order'), findsOneWidget);
+    await tester.tap(find.text('View Sales Order'));
+    await tester.pumpAndSettle();
+
+    expect(Get.currentRoute, Routes.viewSalesOrder);
+    expect(find.text('Sales Order details destination'), findsOneWidget);
   });
 
   testWidgets(

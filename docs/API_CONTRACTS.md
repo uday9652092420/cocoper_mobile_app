@@ -156,9 +156,10 @@ HTTP 401 on an authenticated request clears the session. HTTP 403 retains the ex
 | Bag Purchase | GET/POST /bag-purchases; GET/PUT /bag-purchases/:id | Not verified | DELETE /bag-purchases/:id |
 
 Journal Entries and Petty Cash use the same Finance journal API; there is no
-separate petty-cash resource. List requests filter with
-`sourceType=journal-entry` or `sourceType=petty-cash`, and may include
-`branchId`. Create/update bodies use `journalType`, `date` (`YYYY-MM-DD`),
+separate petty-cash resource. The Journal Entry register omits `sourceType` to
+show vouchers from all finance transaction modules; Petty Cash filters with
+`sourceType=petty-cash`. Either list may include `branchId`. Create/update bodies
+use `journalType`, `date` (`YYYY-MM-DD`),
 `branchId`, optional `reference` and `description`, and `lines`. Each line
 contains `accountId`, `debit`, `credit`, and optional `branchId` and
 `narration`, `costCenter`, and tax fields. The mobile form never edits or sends
@@ -197,12 +198,13 @@ only with `confirmBudgetExceeded: true`. Reversal results display the original
 and reversal voucher/status values returned by the API. Journal details can be
 shared as text, and list CSV export remains available.
 
-The documented journal-list contract supports only `sourceType` and `branchId`
-and returns at most 500 records. Mobile search (including voucher, branch,
-description, and line-account text), status, branch, and date-range filters are
-applied locally. Results are paginated 15 per page, and CSV sharing exports all
-filtered rows rather than only the current page. Do not send unsupported
-search, status, date-range, or pagination parameters to the API.
+The journal-list contract accepts optional `sourceType` and `branchId` filters
+and returns at most 500 records. Omitting `sourceType` returns the full Journal
+Entry register. Mobile search (including voucher, branch, description, and
+line-account text), status, branch, and date-range filters are applied locally.
+Results are paginated 15 per page, and CSV sharing exports all filtered rows
+rather than only the current page. Do not send unsupported search, status,
+date-range, or pagination parameters to the API.
 
 The checked-out Cocoper backend worktree does not contain the Finance
 router/controller/schema implementation. Finance client behavior is aligned to
