@@ -284,6 +284,27 @@ class CustomerReceiptController extends GetxController {
     return CustomerReceiptCumulative.fromJson(Map<String, dynamic>.from(data));
   }
 
+  Future<CustomerReceiptCumulative> fetchSupplierReceiptCumulative(
+    String supplierId,
+  ) async {
+    final response = await ApiService.get(
+      EndPoints.supplierPaymentCumulative(supplierId),
+    );
+    if (!_isSuccessful(response)) {
+      throw Exception(
+        _message(response?.data, 'Unable to load the supplier balance.'),
+      );
+    }
+    final body = response!.data;
+    final data = body is Map && body['success'] == true ? body['data'] : null;
+    if (data is! Map) {
+      throw const FormatException(
+        'The server returned an invalid cumulative supplier balance response.',
+      );
+    }
+    return CustomerReceiptCumulative.fromJson(Map<String, dynamic>.from(data));
+  }
+
   Future<String?> generateReceiptNumber() async {
     try {
       final response =

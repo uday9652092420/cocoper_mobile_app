@@ -174,10 +174,8 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
     }
     if (mounted) {
       setState(() => _loading = false);
-      if (_invoiceMode == 'Cumulative' &&
-          _partyType == 'Customer' &&
-          _customerId != null) {
-        unawaited(_loadCumulativeBalance(_customerId!));
+      if (_invoiceMode == 'Cumulative' && _selectedPartyId != null) {
+        unawaited(_loadCumulativeBalance(_selectedPartyId!));
       }
     }
   }
@@ -336,7 +334,6 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
                             const [
                               'Invoice by Invoice',
                               'Cumulative',
-                              'Advance',
                             ],
                             (value) {
                               setState(() {
@@ -348,9 +345,9 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
                                     _invoiceMode == 'Cumulative';
                               });
                               if (_invoiceMode == 'Cumulative' &&
-                                  _customerId != null) {
+                                  _selectedPartyId != null) {
                                 unawaited(
-                                  _loadCumulativeBalance(_customerId!),
+                                  _loadCumulativeBalance(_selectedPartyId!),
                                 );
                               }
                             },
@@ -512,13 +509,7 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
               child: Text(supplier.label, overflow: TextOverflow.ellipsis),
             ),
         ],
-        onChanged: _isReadOnly
-            ? null
-            : (supplierId) => setState(() {
-                  _supplierId = supplierId;
-                  _invoiceNumber.clear();
-                  _amount.clear();
-                }),
+        onChanged: _isReadOnly ? null : _onSupplierChanged,
         validator: (value) =>
             _partyType == 'Supplier' && (value?.isNotEmpty ?? false)
                 ? null
@@ -594,12 +585,29 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
     }
   }
 
+  void _onSupplierChanged(String? supplierId) {
+    setState(() {
+      _supplierId = supplierId;
+      _invoiceNumber.clear();
+      _amount.clear();
+      _clearCumulativeBalance();
+      _prefillCumulativeAmount =
+          _invoiceMode == 'Cumulative' && supplierId != null;
+    });
+    if (_invoiceMode == 'Cumulative' && supplierId != null) {
+      unawaited(_loadCumulativeBalance(supplierId));
+    }
+  }
+
   void _clearCumulativeBalance() {
     _cumulativeRequest++;
     _cumulativeSummary = null;
     _loadingCumulative = false;
     _cumulativeError = null;
   }
+
+  String? get _selectedPartyId =>
+      _partyType == 'Customer' ? _customerId : _supplierId;
 
   String? get _excludedReceiptId {
     if (!widget.isEdit || _receipt?.customerId != _customerId) return null;
@@ -613,7 +621,8 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
     return _receipt?.supplierName ?? '';
   }
 
-  Future<void> _loadCumulativeBalance(String customerId) async {
+  Future<void> _loadCumulativeBalance(String partyId) async {
+    final partyType = _partyType;
     final request = ++_cumulativeRequest;
     setState(() {
       _cumulativeSummary = null;
@@ -621,13 +630,16 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
       _cumulativeError = null;
     });
     try {
-      final summary = await _controller.fetchCustomerReceiptCumulative(
-        customerId,
-        excludeReceiptId: _excludedReceiptId,
-      );
+      final summary = partyType == 'Customer'
+          ? await _controller.fetchCustomerReceiptCumulative(
+              partyId,
+              excludeReceiptId: _excludedReceiptId,
+            )
+          : await _controller.fetchSupplierReceiptCumulative(partyId);
       if (!mounted ||
           request != _cumulativeRequest ||
-          customerId != _customerId ||
+          partyId != _selectedPartyId ||
+          partyType != _partyType ||
           _invoiceMode != 'Cumulative') {
         return;
       }
@@ -642,13 +654,15 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
     } catch (error) {
       if (!mounted ||
           request != _cumulativeRequest ||
-          customerId != _customerId ||
+          partyId != _selectedPartyId ||
+          partyType != _partyType ||
           _invoiceMode != 'Cumulative') {
         return;
       }
       setState(() {
         _loadingCumulative = false;
-        _cumulativeError = 'Unable to load the customer balance: $error';
+        _cumulativeError =
+            'Unable to load the ${partyType.toLowerCase()} balance: $error';
       });
     }
   }
@@ -656,13 +670,13 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
   Widget _cumulativeBalance() {
     final summary = _cumulativeSummary;
     if (_loadingCumulative) {
-      return const Padding(
-        padding: EdgeInsets.only(top: 8),
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
         child: Align(
           alignment: Alignment.centerLeft,
           child: Text(
-            'Loading customer balance…',
-            style: TextStyle(fontSize: 12, color: _kMuted),
+            'Loading ${_partyType.toLowerCase()} balance…',
+            style: const TextStyle(fontSize: 12, color: _kMuted),
           ),
         ),
       );
@@ -691,9 +705,9 @@ class _CustomerReceiptFormViewState extends State<CustomerReceiptFormView> {
                   style: const TextStyle(fontSize: 12, color: _kMuted),
                 ),
               ),
-              if (_customerId != null)
+              if (_selectedPartyId != null)
                 TextButton(
-                  onPressed: () => _loadCumulativeBalance(_customerId!),
+                  onPressed: () => _loadCumulativeBalance(_selectedPartyId!),
                   child: const Text('Retry'),
                 ),
             ],

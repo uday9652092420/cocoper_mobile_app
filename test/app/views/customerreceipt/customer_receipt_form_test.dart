@@ -39,6 +39,31 @@ void main() {
     expect(controller.saveCalls, 0);
   });
 
+  testWidgets('customer receipt invoice mode does not offer Advance',
+      (tester) async {
+    final controller = _FakeCustomerReceiptController();
+
+    await tester.pumpWidget(
+      GetMaterialApp(
+        initialBinding: _TestReceiptBinding(controller),
+        home: const NewCustomerReceiptView(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final invoiceModeDropdown = find.byWidgetPredicate(
+      (widget) =>
+          widget is DropdownButtonFormField<String> &&
+          widget.decoration.labelText == 'Invoice Mode',
+    );
+    await tester.tap(invoiceModeDropdown);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Advance'), findsNothing);
+    expect(find.text('Cumulative'), findsOneWidget);
+    expect(find.text('Invoice by Invoice'), findsNWidgets(2));
+  });
+
   testWidgets('failed auto-number generation can be retried', (tester) async {
     final controller = _FakeCustomerReceiptController()
       ..numberResults = [null, 'CR-105'];
@@ -283,6 +308,43 @@ void main() {
       find.text('Total invoices: ₹71750 · Paid: ₹32496 · Outstanding: ₹39254'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('cumulative supplier receipt prefills supplier outstanding',
+      (tester) async {
+    final controller = _FakeCustomerReceiptController();
+
+    await tester.pumpWidget(
+      GetMaterialApp(
+        initialBinding: _TestReceiptBinding(controller),
+        home: const NewCustomerReceiptView(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Supplier').first);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('customer-receipt-supplier')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Godavari Suppliers Pvt Ltd').last);
+    await tester.pumpAndSettle();
+
+    final invoiceModeDropdown = find.byWidgetPredicate(
+      (widget) =>
+          widget is DropdownButtonFormField<String> &&
+          widget.decoration.labelText == 'Invoice Mode',
+    );
+    await tester.tap(invoiceModeDropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cumulative').last);
+    await tester.pumpAndSettle();
+
+    expect(controller.cumulativeSupplierIds, ['supplier-1']);
+    final amountField = tester
+        .widgetList<TextFormField>(find.byType(TextFormField))
+        .elementAt(2);
+    expect(amountField.controller?.text, '39254');
   });
 
   testWidgets('changing customer or invoice mode updates the amount',
@@ -915,12 +977,16 @@ class _FakeCustomerReceiptController extends CustomerReceiptController {
   int fetchCalls = 0;
   final List<String> cumulativeCustomerIds = [];
   final List<String?> cumulativeExcludedReceiptIds = [];
+  final List<String> cumulativeSupplierIds = [];
 
   @override
   Future<void> loadFormLookups() async {
     customers.assignAll(const [
       LookupOption(id: 'customer-1', label: 'Acme Foods'),
       LookupOption(id: 'customer-2', label: 'Other Foods'),
+    ]);
+    suppliers.assignAll(const [
+      LookupOption(id: 'supplier-1', label: 'Godavari Suppliers Pvt Ltd'),
     ]);
     approvedInvoices.assignAll(invoiceRows);
     receipts.assignAll(receiptRows);
@@ -934,6 +1000,9 @@ class _FakeCustomerReceiptController extends CustomerReceiptController {
     if (numberCall > numberResults.length) return null;
     return numberResults[numberCall - 1];
   }
+
+  @override
+  Future<String?> generateSupplierReceiptNumber() async => 'SRCP-01';
 
   @override
   Future<CustomerReceipt?> fetchReceipt(String id) async {
@@ -954,6 +1023,18 @@ class _FakeCustomerReceiptController extends CustomerReceiptController {
   }) async {
     cumulativeCustomerIds.add(customerId);
     cumulativeExcludedReceiptIds.add(excludeReceiptId);
+    return const CustomerReceiptCumulative(
+      totalInvoices: 71750,
+      paid: 32496,
+      outstanding: 39254,
+    );
+  }
+
+  @override
+  Future<CustomerReceiptCumulative> fetchSupplierReceiptCumulative(
+    String supplierId,
+  ) async {
+    cumulativeSupplierIds.add(supplierId);
     return const CustomerReceiptCumulative(
       totalInvoices: 71750,
       paid: 32496,

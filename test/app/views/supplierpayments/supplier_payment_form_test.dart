@@ -103,6 +103,21 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('new supplier payment allows empty remarks', (tester) async {
+    final repository = _SupplierPaymentFormRepository();
+    final controller = SupplierPaymentController(repository: repository);
+    Get.put<SupplierPaymentController>(controller);
+
+    await tester.pumpWidget(
+      const GetMaterialApp(home: SupplierPaymentFormView(isEdit: false)),
+    );
+    await tester.pumpAndSettle();
+
+    final remarksField =
+        tester.widgetList<TextFormField>(find.byType(TextFormField)).last;
+    expect(remarksField.validator?.call(''), isNull);
+  });
 }
 
 class _SupplierPaymentFormRepository extends SupplierPaymentRepository {

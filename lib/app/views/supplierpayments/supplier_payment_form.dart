@@ -256,7 +256,12 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
                             const SizedBox(height: 14),
                             _attachmentSection(),
                             const SizedBox(height: 14),
-                            _textField('Remarks', _remarks, maxLines: 3),
+                            _textField(
+                              'Remarks',
+                              _remarks,
+                              maxLines: 3,
+                              isRequired: false,
+                            ),
                             if (_controller.lookupError.value.isNotEmpty) ...[
                               const SizedBox(height: 12),
                               _inlineError(
@@ -1206,6 +1211,7 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
   Widget _textField(
     String label,
     TextEditingController controller, {
+    bool isRequired = true,
     bool readOnly = false,
     int maxLines = 1,
     VoidCallback? onTap,
@@ -1217,8 +1223,10 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
         maxLines: maxLines,
         onTap: onTap,
         decoration: _decoration(label).copyWith(suffixIcon: suffixIcon),
-        validator: (value) => value == null || value.trim().isEmpty
-            ? '$label is required.'
+        validator: isRequired
+            ? (value) => value == null || value.trim().isEmpty
+                ? '$label is required.'
+                : null
             : null,
       );
 
