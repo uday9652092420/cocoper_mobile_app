@@ -402,32 +402,35 @@ class _SupplierPaymentFormViewState extends State<SupplierPaymentFormView> {
     });
   }
 
-  Widget _invoiceModeField() => DropdownButtonFormField<String>(
-        initialValue: _invoiceMode,
-        isExpanded: true,
-        decoration: _decoration('Invoice Mode'),
-        items: const [
-          DropdownMenuItem(
-            value: 'Invoice by Invoice',
-            child: Text('Invoice by Invoice'),
-          ),
-          DropdownMenuItem(value: 'Cumulative', child: Text('Cumulative')),
-          DropdownMenuItem(value: 'Advance', child: Text('Advance')),
-        ],
-        onChanged: (value) {
-          if (value == null) return;
-          setState(() {
-            _invoiceMode = value;
-            if (value != 'Invoice by Invoice') _invoiceId = null;
-            if (!widget.isEdit) _amount.clear();
-            if (value != 'Cumulative') _clearCumulativeLookup();
-          });
-          final partyId = _selectedPartyId;
-          if (value == 'Cumulative' && partyId != null) {
-            _loadCumulativeBalance(partyId);
-          }
-        },
-      );
+  Widget _invoiceModeField() {
+    final legacyAdvance = widget.isEdit && _invoiceMode == 'Advance';
+    return DropdownButtonFormField<String>(
+      initialValue: legacyAdvance ? null : _invoiceMode,
+      isExpanded: true,
+      decoration: _decoration('Invoice Mode'),
+      hint: legacyAdvance ? const Text('Advance (existing)') : null,
+      items: const [
+        DropdownMenuItem(
+          value: 'Invoice by Invoice',
+          child: Text('Invoice by Invoice'),
+        ),
+        DropdownMenuItem(value: 'Cumulative', child: Text('Cumulative')),
+      ],
+      onChanged: (value) {
+        if (value == null) return;
+        setState(() {
+          _invoiceMode = value;
+          if (value != 'Invoice by Invoice') _invoiceId = null;
+          if (!widget.isEdit) _amount.clear();
+          if (value != 'Cumulative') _clearCumulativeLookup();
+        });
+        final partyId = _selectedPartyId;
+        if (value == 'Cumulative' && partyId != null) {
+          _loadCumulativeBalance(partyId);
+        }
+      },
+    );
+  }
 
   void _onSupplierChanged(String? supplierId) {
     setState(() {

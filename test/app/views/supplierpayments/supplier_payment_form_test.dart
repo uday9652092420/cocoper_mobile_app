@@ -118,11 +118,88 @@ void main() {
         tester.widgetList<TextFormField>(find.byType(TextFormField)).last;
     expect(remarksField.validator?.call(''), isNull);
   });
+
+  testWidgets('invoice-by-invoice mode allows selecting a posted invoice',
+      (tester) async {
+    final repository = _SupplierPaymentFormRepository()
+      ..purchaseInvoiceRows = const [
+        PurchaseInvoice(
+          id: 'purchase-invoice-id',
+          supplierId: 'supplier-id',
+          invoiceNumber: 'PI-POSTED',
+          status: 'Posted',
+          outstandingAmount: 500,
+        ),
+      ];
+    final controller = SupplierPaymentController(repository: repository);
+    Get.put<SupplierPaymentController>(controller);
+
+    await tester.pumpWidget(
+      const GetMaterialApp(home: SupplierPaymentFormView(isEdit: false)),
+    );
+    await tester.pumpAndSettle();
+
+    final dropdowns = find.byType(DropdownButtonFormField<String>);
+    await tester.tap(dropdowns.at(0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ABC Supplier').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(DropdownButtonFormField<String>).at(1));
+    await tester.pumpAndSettle();
+    expect(find.text('Advance'), findsNothing);
+    await tester.tap(find.text('Cumulative').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(DropdownButtonFormField<String>).at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Invoice by Invoice').last);
+    await tester.pumpAndSettle();
+
+    final invoiceDropdown = find.byKey(
+      const ValueKey('supplier-payment-purchase-invoice-supplier-id'),
+    );
+    await tester.tap(invoiceDropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('PI-POSTED · Outstanding ₹500').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('PI-POSTED · Outstanding ₹500'), findsOneWidget);
+  });
+
+  testWidgets('editing a legacy advance payment has no selectable Advance',
+      (tester) async {
+    final repository = _SupplierPaymentFormRepository()
+      ..paymentInvoiceMode = 'Advance';
+    final controller = SupplierPaymentController(repository: repository);
+    Get.put<SupplierPaymentController>(controller);
+
+    await tester.pumpWidget(
+      const GetMaterialApp(
+        home: SupplierPaymentFormView(isEdit: true, paymentId: 'payment-id'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final invoiceModeDropdown = find.byWidgetPredicate(
+      (widget) =>
+          widget is DropdownButtonFormField<String> &&
+          widget.decoration.labelText == 'Invoice Mode',
+    );
+    await tester.tap(invoiceModeDropdown);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Advance'), findsNothing);
+    expect(find.text('Advance (existing)'), findsOneWidget);
+  });
 }
 
 class _SupplierPaymentFormRepository extends SupplierPaymentRepository {
   int approveCalls = 0;
   bool approved = false;
+  String paymentInvoiceMode = 'Cumulative';
+  List<PurchaseInvoice> purchaseInvoiceRows = const [];
 
   SupplierPayment get _payment => SupplierPayment(
         id: 'payment-id',
@@ -130,7 +207,7 @@ class _SupplierPaymentFormRepository extends SupplierPaymentRepository {
         supplierId: 'supplier-id',
         supplierName: 'ABC Supplier',
         date: '2026-11-02',
-        invoiceMode: 'Cumulative',
+        invoiceMode: paymentInvoiceMode,
         paymentMode: 'UPI',
         amount: 5000,
         remarks: 'Payment made',
@@ -144,7 +221,8 @@ class _SupplierPaymentFormRepository extends SupplierPaymentRepository {
   Future<List<SupplierPayment>> fetchSupplierPayments() async => [_payment];
 
   @override
-  Future<List<PurchaseInvoice>> fetchPurchaseInvoices() async => const [];
+  Future<List<PurchaseInvoice>> fetchPurchaseInvoices() async =>
+      purchaseInvoiceRows;
 
   @override
   Future<List<LookupOption>> fetchSuppliers() async => const [

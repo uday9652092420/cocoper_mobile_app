@@ -86,7 +86,9 @@ void main() {
     expect(controller.detail.value?.id, 'payment-id');
   });
 
-  test('invoice options use supplier and outstanding values from the API', () {
+  test(
+      'invoice options include approved and posted supplier invoices with '
+      'outstanding balances', () {
     final controller = SupplierPaymentController(
       repository: _FakeSupplierPaymentRepository(const []),
     );
@@ -97,6 +99,13 @@ void main() {
         invoiceNumber: 'PI-OPEN',
         status: 'Approved',
         outstandingAmount: 35,
+      ),
+      const PurchaseInvoice(
+        id: 'invoice-posted',
+        supplierId: 'supplier-id',
+        invoiceNumber: 'PI-POSTED',
+        status: 'Posted',
+        outstandingAmount: 25,
       ),
       const PurchaseInvoice(
         id: 'invoice-paid',
@@ -118,7 +127,7 @@ void main() {
       controller
           .invoicesForSupplier('supplier-id')
           .map((invoice) => invoice.id),
-      ['invoice-open'],
+      ['invoice-open', 'invoice-posted'],
     );
     expect(
       controller.outstandingForInvoice(

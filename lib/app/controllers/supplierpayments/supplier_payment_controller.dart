@@ -71,9 +71,13 @@ class SupplierPaymentController extends GetxController {
           return false;
         }
         if (editing?.purchaseInvoiceId == invoice.id) return true;
-        return invoice.status.trim().toLowerCase() == 'approved' &&
-            invoice.outstandingAmount > 0;
+        return _isEligibleSupplierInvoice(invoice);
       }).toList(growable: false);
+
+  bool _isEligibleSupplierInvoice(PurchaseInvoice invoice) =>
+      const {'approved', 'posted'}
+          .contains(invoice.status.trim().toLowerCase()) &&
+      invoice.outstandingAmount > 0;
 
   double outstandingForInvoice(
     PurchaseInvoice invoice, {
@@ -627,10 +631,9 @@ class SupplierPaymentController extends GetxController {
     if (selected.supplierId != payment.supplierId) {
       return 'The purchase invoice does not belong to the selected supplier.';
     }
-    if (!sameInvoice &&
-        (selected.status.trim().toLowerCase() != 'approved' ||
-            selected.outstandingAmount <= 0)) {
-      return 'Select an approved purchase invoice with an outstanding balance.';
+    if (!sameInvoice && !_isEligibleSupplierInvoice(selected)) {
+      return 'Select an approved or posted purchase invoice with an '
+          'outstanding balance.';
     }
     final available =
         selected.outstandingAmount + (sameInvoice ? existingPayment.amount : 0);
